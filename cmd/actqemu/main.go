@@ -33,7 +33,12 @@ func execute() error {
 	if err != nil {
 		return err
 	}
-	var memoryStr string
+	var (
+		memoryStr   string
+		secretFlags []string
+		secretFile  string
+		varFlags    []string
+	)
 
 	rootCmd := &cobra.Command{
 		Use:           "actqemu [event]",
@@ -52,12 +57,43 @@ func execute() error {
 				}
 				cfg.MemoryMB = mem
 			}
+			if secretFile != "" {
+				fileSecrets, err := config.LoadKeyValueFile(secretFile)
+				if err != nil {
+					return err
+				}
+				for k, v := range fileSecrets {
+					cfg.Secrets[k] = v
+				}
+			}
+			if len(secretFlags) > 0 {
+				cliSecrets, err := config.ParseKeyValuePairs(secretFlags)
+				if err != nil {
+					return err
+				}
+				for k, v := range cliSecrets {
+					cfg.Secrets[k] = v
+				}
+			}
+			if len(varFlags) > 0 {
+				cliVars, err := config.ParseKeyValuePairs(varFlags)
+				if err != nil {
+					return err
+				}
+				for k, v := range cliVars {
+					cfg.Vars[k] = v
+				}
+			}
 			return runWorkflows(cmd.Context(), cfg)
 		},
 	}
 
 	rootCmd.Flags().StringVarP(&cfg.WorkflowPath, "workflows", "W", "", "Path to workflow file or directory (default .github/workflows)")
 	rootCmd.Flags().StringVarP(&cfg.JobID, "job", "j", "", "Run only the specified job ID")
+	rootCmd.Flags().StringVarP(&cfg.EventPath, "eventpath", "e", "", "Path to JSON event payload file")
+	rootCmd.Flags().StringArrayVarP(&secretFlags, "secret", "s", nil, "Provide secret as KEY=VALUE (or KEY to read from env)")
+	rootCmd.Flags().StringVar(&secretFile, "secret-file", "", "Load secrets from a dotenv-style file")
+	rootCmd.Flags().StringArrayVar(&varFlags, "var", nil, "Provide workflow variable as KEY=VALUE")
 	rootCmd.Flags().BoolVar(&cfg.ListOnly, "list", false, "List discovered workflows and jobs without running")
 	rootCmd.Flags().IntVar(&cfg.CPUs, "cpus", cfg.CPUs, "Number of vCPUs allocated per VM")
 	rootCmd.Flags().StringVar(&memoryStr, "memory", "2G", "Memory allocated per VM (e.g. 2G, 4096M)")
@@ -131,6 +167,14 @@ func runWorkflows(ctx context.Context, cfg *config.Config) error {
 		return printWorkflowList(workflows)
 	}
 
+	var eventPayload map[string]any
+	if cfg.EventPath != "" {
+		eventPayload, err = config.LoadEventPayload(cfg.EventPath)
+		if err != nil {
+			return err
+		}
+	}
+
 	agentPath, err := resolveGuestAgentPath(cfg.GuestAgentPath)
 	if err != nil {
 		return err
@@ -160,9 +204,14 @@ func runWorkflows(ctx context.Context, cfg *config.Config) error {
 				Workflow:       wf,
 				Job:            j,
 				WorkDir:        cfg.WorkDir,
+				EventName:      cfg.EventName,
+				EventPayload:   eventPayload,
+				Secrets:        cfg.Secrets,
+				Vars:           cfg.Vars,
 				CPUs:           cfg.CPUs,
 				MemoryMB:       cfg.MemoryMB,
 				RetainVM:       cfg.RetainVMs,
+				Verbose:        cfg.Verbose,
 				GuestAgentPath: cfg.GuestAgentPath,
 				BootTimeout:    cfg.BootTimeout,
 				IncludeGitDir:  cfg.IncludeGitDir,

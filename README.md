@@ -2,27 +2,27 @@
 
 `actqemu` is a standalone, local GitHub Actions workflow runner written in Go that executes each job inside an isolated **QEMU/KVM** virtual machine—without requiring Docker or Podman on the host.
 
-## Current Status (Milestone 1)
+## Current Status (Milestone 2)
 
 ### Implemented
-- Workflow discovery (`.github/workflows/*.yml`, `*.yaml`, or `-W <path>`) and YAML parsing (`name`, `on`, `env`, `jobs`, `runs-on`, `steps`, `run`, `shell`, `working-directory`).
-- QEMU/KVM virtualization backend with:
+- **Workflow Engine**:
+  - Workflow discovery (`.github/workflows/*.yml`, `*.yaml`, or `-W <path>`) and YAML parsing (`name`, `on`, `env`, `defaults`, `jobs`, `runs-on`, `if`, `outputs`, `steps`, `run`, `shell`, `working-directory`, `continue-on-error`, `timeout-minutes`).
+  - Spec-compliant expression lexer, AST parser, and evaluator (`${{ ... }}`) with contexts (`github`, `runner`, `env`, `vars`, `secrets`, `steps`, `needs`, `matrix`, `inputs`, `job`) and built-in functions (`success()`, `failure()`, `always()`, `cancelled()`, `contains()`, `startsWith()`, `endsWith()`, `format()`, `join()`, `toJSON()`, `fromJSON()`, `hashFiles()`).
+- **GitHub Runner Compatibility Layer**:
+  - Standard `GITHUB_*` and `RUNNER_*` environment variables populated from local git metadata (without fabricating GitHub server tokens).
+  - Runner special files (`GITHUB_ENV`, `GITHUB_OUTPUT`, `GITHUB_PATH`, `GITHUB_STATE`, `GITHUB_STEP_SUMMARY`, `GITHUB_EVENT_PATH`) with single-line and heredoc syntax, applied strictly at step boundaries.
+  - Workflow commands (`::debug::`, `::notice::`, `::warning::`, `::error::`, `::group::`, `::endgroup::`, `::add-mask::`, `::add-matcher::`, `::remove-matcher::`) and automatic secret masking in host logs.
+  - Conditional step execution (`if:`), `continue-on-error` (`outcome` vs. `conclusion`), and step/job timeouts.
+- **QEMU/KVM Virtualization & Guest Agent**:
   - Automatic Ubuntu 24.04 / 22.04 cloud image download, caching (`~/.cache/actqemu/images`), and SHA256 verification.
-  - Per-job copy-on-write QCOW2 disk overlays (`qemu-img`).
-  - Pure-Go NoCloud (`cidata`) seed ISO generation that provisions an unprivileged `runner` user and starts `actqemu-guest-agent`.
-  - User-mode networking (`-netdev user`) and unprivileged QEMU execution.
-  - VM retention (`--retain-vms`) and inspection/cleanup (`actqemu vm list`, `actqemu vm prune`).
-- Standalone `actqemu-guest-agent` communicating over **virtio-vsock** with a versioned **gRPC / Protocol Buffers** API (`actqemu.guest.v1`).
-- Live stdout/stderr streaming, process-group termination, and path-validated file upload/download.
-- Host-to-guest workspace transfer preserving executable permissions and safe relative symlinks.
-- Sequential shell step execution within a shared job VM.
+  - Per-job copy-on-write QCOW2 overlays, pure-Go NoCloud seed ISO generation, user-mode networking, and VM retention (`--retain-vms`, `actqemu vm list`, `actqemu vm prune`).
+  - Standalone `actqemu-guest-agent` communicating over **virtio-vsock** with a versioned **gRPC / Protocol Buffers** API (`actqemu.guest.v1`).
+  - Host-to-guest workspace transfer preserving executable permissions and safe relative symlinks.
 
 ### Planned (Upcoming Milestones)
-- Expression evaluation (`${{ ... }}`) and built-in functions (`success()`, `failure()`, `contains()`, `hashFiles()`, etc.).
-- Full GitHub runner compatibility layer (`GITHUB_ENV`, `GITHUB_OUTPUT`, `GITHUB_PATH`, `GITHUB_STATE`, workflow commands, secret masking).
-- Local & remote JavaScript actions (`uses:`), composite actions, and isolated Docker actions.
-- Job dependency DAGs (`needs`), concurrent job scheduling, `strategy.matrix`, and GitHub event simulation (`-e event.json`).
-- Local artifact and cache services (`actions/upload-artifact`, `actions/download-artifact`, `actions/cache`).
+- Local & remote JavaScript actions (`uses:`), action caching, Node.js runtime provisioning, and `pre`/`main`/`post` lifecycle (Milestone 3).
+- Composite actions, job dependency DAGs (`needs`), concurrent job scheduling, `strategy.matrix`, and rich event simulation (Milestone 4).
+- Local artifact and cache services (`actions/upload-artifact`, `actions/download-artifact`, `actions/cache`), isolated Docker actions, and pre-baked base image caching (Milestone 5).
 
 ## Prerequisites (Linux Host)
 - Go 1.24+
@@ -39,8 +39,8 @@ make build
 # List discovered workflows and jobs
 ./bin/actqemu --list -W testdata/workflows/milestone1.yml
 
-# Execute a workflow inside a QEMU/KVM VM
-./bin/actqemu -W testdata/workflows/milestone1.yml
+# Execute a workflow with secrets, variables, and custom event payload
+./bin/actqemu -W testdata/workflows/milestone2.yml -s MY_SECRET=supersecret --var DEPLOY_TARGET=staging
 
 # Retain the VM after execution for debugging
 ./bin/actqemu -W testdata/workflows/milestone1.yml --retain-vms
@@ -52,4 +52,5 @@ make build
 - QEMU runs unprivileged without mounting host filesystems or exposing a host Docker socket.
 - Each job runs in a fresh ephemeral QCOW2 overlay backed by a read-only base cloud image.
 - `actqemu-guest-agent` runs inside the guest as the unprivileged `runner` user and restricts file transfers to `/home/runner` and `/tmp/actqemu`.
+- Secrets supplied via `-s` / `--secret-file` or `::add-mask::` are masked as `***` in host logs.
 - QEMU user-mode networking allows outbound guest internet access; treat untrusted workflows accordingly and do not rely on `actqemu` as a hardened multi-tenant sandbox.

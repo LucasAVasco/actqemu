@@ -59,6 +59,12 @@ func ParseBytes(data []byte, sourcePath string) (*model.Workflow, error) {
 				return nil, fmt.Errorf("invalid workflow 'env': %w", err)
 			}
 			wf.Env = env
+		case "defaults":
+			defs, err := parseDefaults(val)
+			if err != nil {
+				return nil, fmt.Errorf("invalid workflow 'defaults': %w", err)
+			}
+			wf.Defaults = defs
 		case "jobs":
 			if val.Kind != yaml.MappingNode {
 				return nil, fmt.Errorf("'jobs' must be a mapping")
@@ -92,8 +98,9 @@ func parseJob(id string, node *yaml.Node) (*model.Job, error) {
 	}
 
 	job := &model.Job{
-		ID:  id,
-		Env: make(map[string]string),
+		ID:      id,
+		Env:     make(map[string]string),
+		Outputs: make(map[string]string),
 	}
 
 	for i := 0; i+1 < len(node.Content); i += 2 {
@@ -103,6 +110,8 @@ func parseJob(id string, node *yaml.Node) (*model.Job, error) {
 		switch key {
 		case "name":
 			job.Name = val.Value
+		case "if":
+			job.If = val.Value
 		case "runs-on":
 			labels, err := parseStringOrSlice(val)
 			if err != nil {
@@ -121,12 +130,30 @@ func parseJob(id string, node *yaml.Node) (*model.Job, error) {
 				return nil, fmt.Errorf("invalid job 'env': %w", err)
 			}
 			job.Env = env
+		case "defaults":
+			defs, err := parseDefaults(val)
+			if err != nil {
+				return nil, fmt.Errorf("invalid job 'defaults': %w", err)
+			}
+			job.Defaults = defs
+		case "outputs":
+			outputs, err := parseStringMap(val)
+			if err != nil {
+				return nil, fmt.Errorf("invalid job 'outputs': %w", err)
+			}
+			job.Outputs = outputs
+		case "continue-on-error":
+			var coe bool
+			if err := val.Decode(&coe); err != nil {
+				return nil, fmt.Errorf("invalid 'continue-on-error': %w", err)
+			}
+			job.ContinueOnError = coe
 		case "timeout-minutes":
 			var timeout int
 			if err := val.Decode(&timeout); err != nil {
 				return nil, fmt.Errorf("invalid 'timeout-minutes': %w", err)
 			}
-			job.Timeout = timeout
+			job.TimeoutMinutes = timeout
 		case "steps":
 			if val.Kind != yaml.SequenceNode {
 				return nil, fmt.Errorf("'steps' must be a sequence")
@@ -167,6 +194,8 @@ func parseStep(node *yaml.Node) (*model.Step, error) {
 			step.ID = val.Value
 		case "name":
 			step.Name = val.Value
+		case "if":
+			step.If = val.Value
 		case "run":
 			step.Run = val.Value
 		case "uses":
@@ -175,6 +204,18 @@ func parseStep(node *yaml.Node) (*model.Step, error) {
 			step.Shell = val.Value
 		case "working-directory":
 			step.WorkingDirectory = val.Value
+		case "continue-on-error":
+			var coe bool
+			if err := val.Decode(&coe); err != nil {
+				return nil, fmt.Errorf("invalid 'continue-on-error': %w", err)
+			}
+			step.ContinueOnError = coe
+		case "timeout-minutes":
+			var timeout int
+			if err := val.Decode(&timeout); err != nil {
+				return nil, fmt.Errorf("invalid 'timeout-minutes': %w", err)
+			}
+			step.TimeoutMinutes = timeout
 		case "env":
 			env, err := parseStringMap(val)
 			if err != nil {
@@ -195,6 +236,30 @@ func parseStep(node *yaml.Node) (*model.Step, error) {
 	}
 
 	return step, nil
+}
+
+func parseDefaults(node *yaml.Node) (model.Defaults, error) {
+	var defs model.Defaults
+	if node.Kind != yaml.MappingNode {
+		return defs, fmt.Errorf("expected mapping")
+	}
+	for i := 0; i+1 < len(node.Content); i += 2 {
+		if node.Content[i].Value == "run" {
+			runNode := node.Content[i+1]
+			if runNode.Kind != yaml.MappingNode {
+				return defs, fmt.Errorf("defaults.run must be a mapping")
+			}
+			for j := 0; j+1 < len(runNode.Content); j += 2 {
+				switch runNode.Content[j].Value {
+				case "shell":
+					defs.Run.Shell = runNode.Content[j+1].Value
+				case "working-directory":
+					defs.Run.WorkingDirectory = runNode.Content[j+1].Value
+				}
+			}
+		}
+	}
+	return defs, nil
 }
 
 func parseEvents(node *yaml.Node) ([]string, error) {

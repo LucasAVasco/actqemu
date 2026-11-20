@@ -1,0 +1,50 @@
+name: Milestone 2 Compatibility Test
+
+on: push
+
+env:
+  WORKFLOW_GREETING: "Hello"
+
+jobs:
+  compat:
+    runs-on: ubuntu-24.04
+    outputs:
+      build_version: ${{ steps.producer.outputs.version }}
+
+    steps:
+      - id: producer
+        name: Produce env, output, path, and mask secret
+        run: |
+          echo "Event=${{ github.event_name }} OS=${{ runner.os }} Var=${{ vars.DEPLOY_TARGET }}"
+          echo "Secret=${{ secrets.MY_SECRET }}"
+          echo "::add-mask::ephemeral-secret-99"
+          echo "Dynamic=ephemeral-secret-99"
+          echo "::notice::Producer step running"
+          echo "NEXT_STEP_VAR=propagated_value" >> "$GITHUB_ENV"
+          echo "CURRENT_CHECK=${NEXT_STEP_VAR:-unset}"
+          echo "version=2.4.0" >> "$GITHUB_OUTPUT"
+          mkdir -p /tmp/actqemu/custom-bin
+          printf '#!/bin/sh\necho "custom-tool-ok"\n' > /tmp/actqemu/custom-bin/mytool
+          chmod +x /tmp/actqemu/custom-bin/mytool
+          echo "/tmp/actqemu/custom-bin" >> "$GITHUB_PATH"
+
+      - id: consumer
+        name: Consume propagated env, output, and path
+        run: |
+          echo "Propagated=$NEXT_STEP_VAR"
+          echo "ExprEnv=${{ env.NEXT_STEP_VAR }}"
+          echo "OutputVersion=${{ steps.producer.outputs.version }}"
+          mytool
+
+      - id: soft_fail
+        name: Continue on error step
+        continue-on-error: true
+        run: exit 42
+
+      - name: Verify outcome vs conclusion
+        if: steps.soft_fail.outcome == 'failure' && steps.soft_fail.conclusion == 'success'
+        run: echo "SOFT_FAIL_VERIFIED"
+
+      - name: Should be skipped
+        if: false
+        run: echo "MUST_NOT_APPEAR"

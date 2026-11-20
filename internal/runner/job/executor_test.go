@@ -50,9 +50,16 @@ func (b *mockBackend) ListVMs(_ context.Context) ([]virtualization.VMInfo, error
 func (b *mockBackend) PruneVMs(_ context.Context) (int, error)                    { return 0, nil }
 
 type mockGuestClient struct {
-	uploadedPaths []string
-	executed      []guestclient.ExecOptions
-	failOnStep    int
+	files      map[string][]byte
+	executed   []guestclient.ExecOptions
+	onExecute  func(stepNum int, opts guestclient.ExecOptions, files map[string][]byte) *guestclient.ExecResult
+	failOnStep int
+}
+
+func newMockGuestClient() *mockGuestClient {
+	return &mockGuestClient{
+		files: make(map[string][]byte),
+	}
 }
 
 func (c *mockGuestClient) WaitReady(_ context.Context) (*guestv1.SystemInfoResponse, error) {
@@ -62,14 +69,22 @@ func (c *mockGuestClient) GetSystemInfo(ctx context.Context) (*guestv1.SystemInf
 	return c.WaitReady(ctx)
 }
 func (c *mockGuestClient) Upload(_ context.Context, producer func(send func(*guestv1.FileChunk) error) error) (*guestv1.UploadResponse, error) {
+	var count int64
 	err := producer(func(chunk *guestv1.FileChunk) error {
-		c.uploadedPaths = append(c.uploadedPaths, chunk.GetPath())
+		if !chunk.GetIsDir() {
+			c.files[chunk.GetPath()] = append([]byte(nil), chunk.GetData()...)
+			count++
+		}
 		return nil
 	})
-	return &guestv1.UploadResponse{FilesWritten: int64(len(c.uploadedPaths))}, err
+	return &guestv1.UploadResponse{FilesWritten: count}, err
 }
-func (c *mockGuestClient) Download(_ context.Context, _ string, _ func(*guestv1.FileChunk) error) error {
-	return nil
+func (c *mockGuestClient) Download(_ context.Context, path string, consumer func(*guestv1.FileChunk) error) error {
+	data, ok := c.files[path]
+	if !ok {
+		return nil
+	}
+	return consumer(&guestv1.FileChunk{Path: path, Data: data, Eof: true})
 }
 func (c *mockGuestClient) Terminate(_ context.Context, _ string, _ bool) (*guestv1.TerminateResponse, error) {
 	return &guestv1.TerminateResponse{Terminated: true}, nil
@@ -78,6 +93,9 @@ func (c *mockGuestClient) Close() error { return nil }
 func (c *mockGuestClient) Execute(_ context.Context, opts guestclient.ExecOptions) (*guestclient.ExecResult, error) {
 	c.executed = append(c.executed, opts)
 	stepNum := len(c.executed)
+	if c.onExecute != nil {
+		return c.onExecute(stepNum, opts, c.files), nil
+	}
 	if opts.Stdout != nil {
 		_, _ = opts.Stdout.Write([]byte("output-step\n"))
 	}
@@ -94,7 +112,7 @@ func TestJobExecutorSuccessAndCleanup(t *testing.T) {
 	}
 
 	backend := &mockBackend{}
-	client := &mockGuestClient{}
+	client := newMockGuestClient()
 	exec := jobexec.NewExecutor(backend, func(_ virtualization.VMInfo) (guestclient.Client, error) {
 		return client, nil
 	}, nil)
@@ -130,10 +148,83 @@ func TestJobExecutorSuccessAndCleanup(t *testing.T) {
 	}
 }
 
-func TestJobExecutorStopsOnFailureAndCleansUp(t *testing.T) {
+func TestJobExecutorConditionalsEnvOutputsAndMasking(t *testing.T) {
 	wsDir := t.TempDir()
 	backend := &mockBackend{}
-	client := &mockGuestClient{failOnStep: 1}
+	client := newMockGuestClient()
+
+	client.onExecute = func(stepNum int, opts guestclient.ExecOptions, files map[string][]byte) *guestclient.ExecResult {
+		switch stepNum {
+		case 1:
+			// Step 1 writes GITHUB_ENV and GITHUB_OUTPUT and echoes a secret
+			files[opts.Env["GITHUB_ENV"]] = []byte("PROPAGATED=from-step-1\n")
+			files[opts.Env["GITHUB_OUTPUT"]] = []byte("ver=9.9.9\n")
+			_, _ = opts.Stdout.Write([]byte("secret value is top-secret-val\n"))
+			return &guestclient.ExecResult{PID: 1, ExitCode: 0}
+		case 2:
+			// Step 2 has continue-on-error: true and fails
+			return &guestclient.ExecResult{PID: 2, ExitCode: 1}
+		case 3:
+			// Step 3 checks propagated env and step 1 output (interpolated into script)
+			script := string(files[opts.Args[len(opts.Args)-1]])
+			_, _ = opts.Stdout.Write([]byte("script=" + script + " env=" + opts.Env["PROPAGATED"] + "\n"))
+			return &guestclient.ExecResult{PID: 3, ExitCode: 0}
+		}
+		return &guestclient.ExecResult{PID: 99, ExitCode: 0}
+	}
+
+	exec := jobexec.NewExecutor(backend, func(_ virtualization.VMInfo) (guestclient.Client, error) {
+		return client, nil
+	}, nil)
+
+	var out bytes.Buffer
+	res, err := exec.Run(context.Background(), jobexec.Options{
+		Workflow: &model.Workflow{Name: "Compat"},
+		Job: &model.Job{
+			ID:      "compat",
+			RunsOn:  []string{"ubuntu-24.04"},
+			Outputs: map[string]string{"released": "${{ steps.s1.outputs.ver }}"},
+			Steps: []*model.Step{
+				{ID: "s1", Name: "Produce env & output", Run: "echo step1"},
+				{ID: "s2", Name: "Soft fail", Run: "exit 1", ContinueOnError: true},
+				{ID: "s3", Name: "Skipped step", If: "false", Run: "echo never"},
+				{ID: "s4", Name: "Consume", If: "steps.s2.outcome == 'failure' && steps.s2.conclusion == 'success'", Run: "echo ${{ steps.s1.outputs.ver }}"},
+			},
+		},
+		WorkDir: wsDir,
+		Secrets: map[string]string{"TOKEN": "top-secret-val"},
+		Output:  &out,
+	})
+	if err != nil {
+		t.Fatalf("Run failed: %v", err)
+	}
+	if res.Status != stepexec.StatusSuccess {
+		t.Errorf("status = %s, want success", res.Status)
+	}
+	if res.Outputs["released"] != "9.9.9" {
+		t.Errorf("job output released = %q, want 9.9.9", res.Outputs["released"])
+	}
+	if len(client.executed) != 3 {
+		t.Fatalf("executed %d steps, want 3 (step 3 should be skipped)", len(client.executed))
+	}
+	outStr := out.String()
+	if strings.Contains(outStr, "top-secret-val") {
+		t.Errorf("secret leaked in output:\n%s", outStr)
+	}
+	if !strings.Contains(outStr, "secret value is ***") {
+		t.Errorf("expected masked secret in output:\n%s", outStr)
+	}
+	if !strings.Contains(outStr, "script=echo 9.9.9 env=from-step-1") {
+		t.Errorf("expected interpolated output and propagated env in output:\n%s", outStr)
+	}
+}
+
+func TestJobExecutorFailureRunsAlwaysAndFailureSteps(t *testing.T) {
+	wsDir := t.TempDir()
+	backend := &mockBackend{}
+	client := newMockGuestClient()
+	client.failOnStep = 1
+
 	exec := jobexec.NewExecutor(backend, func(_ virtualization.VMInfo) (guestclient.Client, error) {
 		return client, nil
 	}, nil)
@@ -145,19 +236,22 @@ func TestJobExecutorStopsOnFailureAndCleansUp(t *testing.T) {
 			RunsOn: []string{"ubuntu-24.04"},
 			Steps: []*model.Step{
 				{Name: "Failing step", Run: "exit 1"},
-				{Name: "Should not run", Run: "echo skipped"},
+				{Name: "Default skipped", Run: "echo skipped"},
+				{Name: "On failure", If: "failure()", Run: "echo cleanup"},
+				{Name: "Always", If: "always()", Run: "echo always"},
 			},
 		},
 		WorkDir: wsDir,
 	})
 	if err == nil {
-		t.Fatal("expected error from failing step")
+		t.Fatal("expected error from failing job")
 	}
 	if res.Status != stepexec.StatusFailure {
 		t.Errorf("status = %s, want failure", res.Status)
 	}
-	if len(client.executed) != 1 {
-		t.Errorf("executed %d steps, want 1", len(client.executed))
+	// Steps 1, 3, and 4 should run; step 2 should be skipped.
+	if len(client.executed) != 3 {
+		t.Errorf("executed %d steps, want 3", len(client.executed))
 	}
 	if !backend.vm.stopped || !backend.vm.cleaned {
 		t.Errorf("expected VM stopped and cleaned even after failure")

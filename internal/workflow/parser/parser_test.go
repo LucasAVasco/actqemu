@@ -1,6 +1,8 @@
 package parser
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -55,6 +57,79 @@ jobs:
 	}
 }
 
+func TestParseFullFeaturesAndFile(t *testing.T) {
+	yamlData := `
+on: [push, pull_request]
+env:
+  GLOBAL: "1"
+defaults:
+  run:
+    shell: bash
+    working-directory: ./src
+jobs:
+  build:
+    name: Build Job
+    if: github.event_name == 'push'
+    runs-on: [ubuntu-24.04, self-hosted]
+    needs: [lint]
+    timeout-minutes: 15
+    continue-on-error: true
+    env:
+      JOB_VAR: "2"
+    defaults:
+      run:
+        shell: sh
+        working-directory: ./app
+    outputs:
+      ver: ${{ steps.s1.outputs.v }}
+    steps:
+      - id: s1
+        name: Action step
+        uses: ./my-action
+        with:
+          token: abc
+      - id: s2
+        if: always()
+        shell: bash
+        working-directory: ./sub
+        continue-on-error: true
+        timeout-minutes: 5
+        env:
+          STEP_VAR: "3"
+        run: echo hi
+`
+	tmp := t.TempDir()
+	path := filepath.Join(tmp, "ci.yml")
+	if err := os.WriteFile(path, []byte(yamlData), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	wf, err := ParseFile(path)
+	if err != nil {
+		t.Fatalf("ParseFile failed: %v", err)
+	}
+	if wf.Name != "ci.yml" {
+		t.Errorf("default name = %q, want ci.yml", wf.Name)
+	}
+	if wf.Env["GLOBAL"] != "1" || wf.Defaults.Run.Shell != "bash" || wf.Defaults.Run.WorkingDirectory != "./src" {
+		t.Errorf("unexpected workflow env/defaults: %+v %+v", wf.Env, wf.Defaults)
+	}
+
+	j := wf.Jobs["build"]
+	if j.Name != "Build Job" || j.If != "github.event_name == 'push'" || j.TimeoutMinutes != 15 || !j.ContinueOnError {
+		t.Errorf("unexpected job fields: %+v", j)
+	}
+	if j.Defaults.Run.Shell != "sh" || j.Defaults.Run.WorkingDirectory != "./app" || j.Outputs["ver"] != "${{ steps.s1.outputs.v }}" {
+		t.Errorf("unexpected job defaults/outputs: %+v %+v", j.Defaults, j.Outputs)
+	}
+	if len(j.Steps) != 2 || j.Steps[0].Uses != "./my-action" || j.Steps[0].With["token"] != "abc" {
+		t.Errorf("unexpected step 0: %+v", j.Steps[0])
+	}
+	if !j.Steps[1].ContinueOnError || j.Steps[1].TimeoutMinutes != 5 || j.Steps[1].Env["STEP_VAR"] != "3" {
+		t.Errorf("unexpected step 1: %+v", j.Steps[1])
+	}
+}
+
 func TestParsePolymorphicOn(t *testing.T) {
 	cases := []struct {
 		name string
@@ -96,9 +171,12 @@ func TestParseErrors(t *testing.T) {
 		name string
 		yaml string
 	}{
+		{name: "invalid yaml", yaml: ": bad: [yaml"},
+		{name: "non-mapping root", yaml: "- a\n- b\n"},
 		{name: "no jobs", yaml: "name: empty\non: push\n"},
 		{name: "missing runs-on", yaml: "on: push\njobs:\n  a:\n    steps:\n      - run: echo hi\n"},
 		{name: "step without run or uses", yaml: "on: push\njobs:\n  a:\n    runs-on: ubuntu-24.04\n    steps:\n      - name: broken\n"},
+		{name: "invalid timeout", yaml: "on: push\njobs:\n  a:\n    runs-on: ubuntu-24.04\n    timeout-minutes: notanumber\n    steps:\n      - run: echo hi\n"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -106,5 +184,8 @@ func TestParseErrors(t *testing.T) {
 				t.Fatalf("expected error for %s, got nil", tc.name)
 			}
 		})
+	}
+	if _, err := ParseFile("/nonexistent/workflow.yml"); err == nil {
+		t.Fatal("expected error for nonexistent file")
 	}
 }

@@ -19,16 +19,12 @@ import (
 	"github.com/LucasAVAsco/actqemu/internal/workflow/parser"
 )
 
-func TestMilestone1EndToEndKVM(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
-	defer cancel()
-
+func setupIntegrationBackend(t *testing.T, ctx context.Context) (string, string, string, *qemu.Backend) {
+	t.Helper()
 	cfg, err := config.Default()
 	if err != nil {
 		t.Fatalf("config.Default: %v", err)
 	}
-
-	// Locate repository root and compiled guest agent binary.
 	repoRoot, err := filepath.Abs(filepath.Join("..", "..", ".."))
 	if err != nil {
 		t.Fatalf("resolving repo root: %v", err)
@@ -37,13 +33,20 @@ func TestMilestone1EndToEndKVM(t *testing.T) {
 	if _, err := os.Stat(agentBin); err != nil {
 		t.Fatalf("guest agent binary missing at %q (run 'make build-agent' first): %v", agentBin, err)
 	}
-
 	logger := logging.New(os.Stderr, true)
 	stateDir := t.TempDir()
 	backend := qemu.NewBackend(cfg.ImageCacheDir, stateDir, logger)
 	if err := backend.Preflight(ctx); err != nil {
 		t.Skipf("skipping KVM integration test: %v", err)
 	}
+	return repoRoot, agentBin, stateDir, backend
+}
+
+func TestMilestone1EndToEndKVM(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+
+	repoRoot, agentBin, stateDir, backend := setupIntegrationBackend(t, ctx)
 
 	wfPath := filepath.Join(repoRoot, "testdata", "workflows", "milestone1.yml")
 	wf, err := parser.ParseFile(wfPath)
@@ -57,7 +60,7 @@ func TestMilestone1EndToEndKVM(t *testing.T) {
 	}
 
 	var output bytes.Buffer
-	executor := jobexec.NewExecutor(backend, nil, logger)
+	executor := jobexec.NewExecutor(backend, nil, logging.New(os.Stderr, true))
 	res, err := executor.Run(ctx, jobexec.Options{
 		Workflow:       wf,
 		Job:            wf.Jobs["test"],
@@ -89,9 +92,76 @@ func TestMilestone1EndToEndKVM(t *testing.T) {
 		}
 	}
 
-	// Verify VM overlay directory was cleaned up after completion.
 	vmDir := filepath.Join(stateDir, res.VMInfo.ID)
 	if _, err := os.Stat(vmDir); !os.IsNotExist(err) {
 		t.Errorf("expected VM directory %q to be removed after cleanup", vmDir)
+	}
+}
+
+func TestMilestone2EndToEndKVM(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+
+	repoRoot, agentBin, _, backend := setupIntegrationBackend(t, ctx)
+
+	wfPath := filepath.Join(repoRoot, "testdata", "workflows", "milestone2.yml")
+	wf, err := parser.ParseFile(wfPath)
+	if err != nil {
+		t.Fatalf("parsing milestone2 workflow: %v", err)
+	}
+
+	wsDir := t.TempDir()
+	var output bytes.Buffer
+	executor := jobexec.NewExecutor(backend, nil, logging.New(os.Stderr, true))
+	res, err := executor.Run(ctx, jobexec.Options{
+		Workflow:       wf,
+		Job:            wf.Jobs["compat"],
+		WorkDir:        wsDir,
+		EventName:      "push",
+		Secrets:        map[string]string{"MY_SECRET": "ultra-secret-token-42"},
+		Vars:           map[string]string{"DEPLOY_TARGET": "production"},
+		CPUs:           2,
+		MemoryMB:       2048,
+		RetainVM:       false,
+		GuestAgentPath: agentBin,
+		BootTimeout:    3 * time.Minute,
+		Output:         &output,
+	})
+	t.Logf("Job output:\n%s", output.String())
+	if err != nil {
+		t.Fatalf("job execution failed: %v", err)
+	}
+	if res.Status != stepexec.StatusSuccess {
+		t.Fatalf("job status = %s, want success", res.Status)
+	}
+	if res.Outputs["build_version"] != "2.4.0" {
+		t.Errorf("job output build_version = %q, want 2.4.0", res.Outputs["build_version"])
+	}
+
+	outStr := output.String()
+	for _, expected := range []string{
+		"Event=push OS=Linux Var=production",
+		"Secret=***",
+		"Dynamic=***",
+		"[notice] Producer step running",
+		"CURRENT_CHECK=unset",
+		"Propagated=propagated_value",
+		"ExprEnv=propagated_value",
+		"OutputVersion=2.4.0",
+		"custom-tool-ok",
+		"SOFT_FAIL_VERIFIED",
+	} {
+		if !strings.Contains(outStr, expected) {
+			t.Errorf("expected output to contain %q", expected)
+		}
+	}
+	for _, forbidden := range []string{
+		"ultra-secret-token-42",
+		"ephemeral-secret-99",
+		"MUST_NOT_APPEAR",
+	} {
+		if strings.Contains(outStr, forbidden) {
+			t.Errorf("output must NOT contain %q", forbidden)
+		}
 	}
 }

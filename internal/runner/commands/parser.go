@@ -1,0 +1,92 @@
+package commands
+
+import "strings"
+
+// Command represents a parsed GitHub Actions workflow command (e.g. ::warning file=app.go::msg).
+type Command struct {
+	Name       string
+	Properties map[string]string
+	Message    string
+}
+
+// ParseLine attempts to parse a single stdout line as a GitHub Actions workflow command.
+// Returns (cmd, true) if the line is a recognized workflow command, or (nil, false) otherwise.
+func ParseLine(line string) (*Command, bool) {
+	trimmed := strings.TrimSpace(line)
+	if !strings.HasPrefix(trimmed, "::") {
+		return nil, false
+	}
+
+	rest := trimmed[2:]
+	endIdx := strings.Index(rest, "::")
+	if endIdx == -1 {
+		return nil, false
+	}
+
+	header := rest[:endIdx]
+	rawMsg := rest[endIdx+2:]
+
+	if header == "" {
+		return nil, false
+	}
+
+	var name, propStr string
+	if spIdx := strings.IndexByte(header, ' '); spIdx != -1 {
+		name = strings.ToLower(strings.TrimSpace(header[:spIdx]))
+		propStr = strings.TrimSpace(header[spIdx+1:])
+	} else {
+		name = strings.ToLower(strings.TrimSpace(header))
+	}
+
+	if !isSupportedCommand(name) {
+		return nil, false
+	}
+
+	props := make(map[string]string)
+	if propStr != "" {
+		for _, pair := range strings.Split(propStr, ",") {
+			if eq := strings.IndexByte(pair, '='); eq != -1 {
+				k := strings.TrimSpace(pair[:eq])
+				v := unescapeProperty(strings.TrimSpace(pair[eq+1:]))
+				if k != "" {
+					props[k] = v
+				}
+			}
+		}
+	}
+
+	return &Command{
+		Name:       name,
+		Properties: props,
+		Message:    unescapeData(rawMsg),
+	}, true
+}
+
+func isSupportedCommand(name string) bool {
+	switch name {
+	case "debug", "notice", "warning", "error", "group", "endgroup", "add-mask", "add-matcher", "remove-matcher":
+		return true
+	default:
+		return false
+	}
+}
+
+func unescapeData(s string) string {
+	r := strings.NewReplacer(
+		"%0D", "\r", "%0d", "\r",
+		"%0A", "\n", "%0a", "\n",
+		"%25", "%",
+	)
+	return r.Replace(s)
+}
+
+func unescapeProperty(s string) string {
+	r := strings.NewReplacer(
+		"%0D", "\r", "%0d", "\r",
+		"%0A", "\n", "%0a", "\n",
+		"%3A", ":", "%3a", ":",
+		"%2C", ",", "%2c", ",",
+		"%25", "%",
+	)
+	return r.Replace(s)
+}
