@@ -1,0 +1,17 @@
+# Binaries
+/bin/
+/actqemu
+/actqemu-guest-agent
+internal/virtualization/qemu/cloudinit/actqemu-guest-agent
+
+# Test artifacts & coverage
+coverage.out
+*.test
+
+# Local state & caches
+.actqemu/
+
+# Editor / OS
+.DS_Store
+*.swp
+*~

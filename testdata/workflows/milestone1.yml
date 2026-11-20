@@ -1,0 +1,23 @@
+name: QEMU runner test
+
+on: push
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Print greeting
+        run: echo "Hello from QEMU!"
+
+      - name: Inspect operating system
+        run: uname -a
+
+      - name: Inspect environment
+        run: cat /etc/os-release
+
+      - name: Create file
+        run: echo "persistent" > test.txt
+
+      - name: Read file
+        run: cat test.txt

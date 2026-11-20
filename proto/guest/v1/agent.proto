@@ -1,0 +1,88 @@
+syntax = "proto3";
+
+package actqemu.guest.v1;
+
+option go_package = "github.com/LucasAVAsco/actqemu/proto/guest/v1;guestv1";
+
+service GuestAgent {
+  rpc Execute(ExecuteRequest) returns (stream ExecuteResponse);
+  rpc Upload(stream FileChunk) returns (UploadResponse);
+  rpc Download(DownloadRequest) returns (stream FileChunk);
+  rpc Terminate(TerminateRequest) returns (TerminateResponse);
+  rpc GetSystemInfo(SystemInfoRequest) returns (SystemInfoResponse);
+}
+
+message ExecuteRequest {
+  string execution_id = 1;
+  string executable = 2;
+  repeated string args = 3;
+  map<string, string> env = 4;
+  string working_dir = 5;
+  bytes stdin = 6;
+  int64 timeout_seconds = 7;
+}
+
+message ExecuteResponse {
+  oneof event {
+    ProcessStarted started = 1;
+    bytes stdout = 2;
+    bytes stderr = 3;
+    ProcessExited exited = 4;
+  }
+}
+
+message ProcessStarted {
+  int32 pid = 1;
+}
+
+message ProcessExited {
+  int32 exit_code = 1;
+  string error = 2;
+}
+
+message FileChunk {
+  // Relative or absolute target path inside an allowed guest root.
+  string path = 1;
+  // Unix file mode bits (e.g. 0755, 0644).
+  uint32 mode = 2;
+  // Byte offset into the file for this chunk.
+  int64 offset = 3;
+  // Raw chunk payload.
+  bytes data = 4;
+  // True when creating a directory entry.
+  bool is_dir = 5;
+  // Non-empty when creating a symbolic link.
+  string symlink_target = 6;
+  // True on the final chunk of the current file entry.
+  bool eof = 7;
+}
+
+message UploadResponse {
+  int64 bytes_written = 1;
+  int64 files_written = 2;
+}
+
+message DownloadRequest {
+  string path = 1;
+}
+
+message TerminateRequest {
+  string execution_id = 1;
+  bool force = 2;
+}
+
+message TerminateResponse {
+  bool terminated = 1;
+  string message = 2;
+}
+
+message SystemInfoRequest {}
+
+message SystemInfoResponse {
+  string os = 1;
+  string arch = 2;
+  string hostname = 3;
+  string kernel_version = 4;
+  string agent_version = 5;
+  string protocol_version = 6;
+}

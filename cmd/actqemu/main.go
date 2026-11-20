@@ -1,0 +1,250 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"text/tabwriter"
+
+	"github.com/spf13/cobra"
+
+	"github.com/LucasAVAsco/actqemu/internal/config"
+	"github.com/LucasAVAsco/actqemu/internal/logging"
+	jobexec "github.com/LucasAVAsco/actqemu/internal/runner/job"
+	"github.com/LucasAVAsco/actqemu/internal/virtualization/qemu"
+	"github.com/LucasAVAsco/actqemu/internal/workflow/discovery"
+	"github.com/LucasAVAsco/actqemu/internal/workflow/model"
+)
+
+func main() {
+	if err := execute(); err != nil {
+		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		os.Exit(1)
+	}
+}
+
+func execute() error {
+	cfg, err := config.Default()
+	if err != nil {
+		return err
+	}
+	var memoryStr string
+
+	rootCmd := &cobra.Command{
+		Use:           "actqemu [event]",
+		Short:         "Run GitHub Actions workflows locally inside QEMU/KVM virtual machines",
+		Args:          cobra.MaximumNArgs(1),
+		SilenceUsage:  true,
+		SilenceErrors: true,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if len(args) == 1 {
+				cfg.EventName = args[0]
+			}
+			if memoryStr != "" {
+				mem, err := config.ParseMemoryMB(memoryStr)
+				if err != nil {
+					return err
+				}
+				cfg.MemoryMB = mem
+			}
+			return runWorkflows(cmd.Context(), cfg)
+		},
+	}
+
+	rootCmd.Flags().StringVarP(&cfg.WorkflowPath, "workflows", "W", "", "Path to workflow file or directory (default .github/workflows)")
+	rootCmd.Flags().StringVarP(&cfg.JobID, "job", "j", "", "Run only the specified job ID")
+	rootCmd.Flags().BoolVar(&cfg.ListOnly, "list", false, "List discovered workflows and jobs without running")
+	rootCmd.Flags().IntVar(&cfg.CPUs, "cpus", cfg.CPUs, "Number of vCPUs allocated per VM")
+	rootCmd.Flags().StringVar(&memoryStr, "memory", "2G", "Memory allocated per VM (e.g. 2G, 4096M)")
+	rootCmd.Flags().BoolVar(&cfg.RetainVMs, "retain-vms", false, "Keep VMs running and preserve disks after execution for debugging")
+	rootCmd.Flags().BoolVarP(&cfg.Verbose, "verbose", "v", false, "Enable verbose debug logging")
+	rootCmd.Flags().StringVar(&cfg.GuestAgentPath, "guest-agent", "", "Path to compiled actqemu-guest-agent binary")
+	rootCmd.Flags().BoolVar(&cfg.IncludeGitDir, "include-git", false, "Include .git directory when transferring workspace")
+
+	vmCmd := &cobra.Command{
+		Use:   "vm",
+		Short: "Inspect and manage retained QEMU virtual machines",
+	}
+
+	vmListCmd := &cobra.Command{
+		Use:   "list",
+		Short: "List retained or active VMs",
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			logger := logging.New(os.Stderr, cfg.Verbose)
+			backend := qemu.NewBackend(cfg.ImageCacheDir, cfg.VMStateDir, logger)
+			vms, err := backend.ListVMs(cmd.Context())
+			if err != nil {
+				return err
+			}
+			if len(vms) == 0 {
+				fmt.Println("No VMs found.")
+				return nil
+			}
+			tw := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
+			fmt.Fprintln(tw, "ID\tIMAGE\tSTATUS\tPID\tCID\tDISK")
+			for _, vm := range vms {
+				fmt.Fprintf(tw, "%s\t%s\t%s\t%d\t%d\t%s\n",
+					vm.ID, vm.Image, vm.Status, vm.PID, vm.VsockCID, vm.DiskPath)
+			}
+			return tw.Flush()
+		},
+	}
+
+	vmPruneCmd := &cobra.Command{
+		Use:   "prune",
+		Short: "Stop and remove all retained or orphaned VMs",
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			logger := logging.New(os.Stderr, cfg.Verbose)
+			backend := qemu.NewBackend(cfg.ImageCacheDir, cfg.VMStateDir, logger)
+			count, err := backend.PruneVMs(cmd.Context())
+			if err != nil {
+				return err
+			}
+			fmt.Printf("Removed %d VM(s).\n", count)
+			return nil
+		},
+	}
+
+	vmCmd.AddCommand(vmListCmd, vmPruneCmd)
+	rootCmd.AddCommand(vmCmd)
+
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	return rootCmd.ExecuteContext(ctx)
+}
+
+func runWorkflows(ctx context.Context, cfg *config.Config) error {
+	logger := logging.New(os.Stderr, cfg.Verbose)
+
+	workflows, err := discovery.Discover(cfg.WorkDir, cfg.WorkflowPath)
+	if err != nil {
+		return err
+	}
+
+	if cfg.ListOnly {
+		return printWorkflowList(workflows)
+	}
+
+	agentPath, err := resolveGuestAgentPath(cfg.GuestAgentPath)
+	if err != nil {
+		return err
+	}
+	cfg.GuestAgentPath = agentPath
+	logger.Debug("resolved guest agent binary", "path", agentPath)
+
+	backend := qemu.NewBackend(cfg.ImageCacheDir, cfg.VMStateDir, logger)
+	if err := backend.Preflight(ctx); err != nil {
+		return err
+	}
+
+	executor := jobexec.NewExecutor(backend, nil, logger)
+	ranAny := false
+
+	for _, wf := range workflows {
+		if !matchesEvent(wf, cfg.EventName) && cfg.WorkflowPath == "" {
+			continue
+		}
+		for _, jobID := range wf.JobOrder {
+			if cfg.JobID != "" && cfg.JobID != jobID {
+				continue
+			}
+			j := wf.Jobs[jobID]
+			ranAny = true
+			_, err := executor.Run(ctx, jobexec.Options{
+				Workflow:       wf,
+				Job:            j,
+				WorkDir:        cfg.WorkDir,
+				CPUs:           cfg.CPUs,
+				MemoryMB:       cfg.MemoryMB,
+				RetainVM:       cfg.RetainVMs,
+				GuestAgentPath: cfg.GuestAgentPath,
+				BootTimeout:    cfg.BootTimeout,
+				IncludeGitDir:  cfg.IncludeGitDir,
+				Output:         os.Stdout,
+			})
+			if err != nil {
+				return err
+			}
+		}
+	}
+
+	if !ranAny {
+		if cfg.JobID != "" {
+			return fmt.Errorf("job %q not found in discovered workflows", cfg.JobID)
+		}
+		return fmt.Errorf("no matching workflows found for event %q", cfg.EventName)
+	}
+	return nil
+}
+
+func printWorkflowList(workflows []*model.Workflow) error {
+	tw := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(tw, "WORKFLOW\tJOB ID\tRUNNER\tEVENTS\tFILE")
+	for _, wf := range workflows {
+		events := strings.Join(wf.On, ",")
+		for _, id := range wf.JobOrder {
+			j := wf.Jobs[id]
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n",
+				wf.Name, j.ID, j.PrimaryRunner(), events, wf.FilePath)
+		}
+	}
+	return tw.Flush()
+}
+
+func matchesEvent(wf *model.Workflow, event string) bool {
+	if event == "" || len(wf.On) == 0 {
+		return true
+	}
+	for _, ev := range wf.On {
+		if ev == event {
+			return true
+		}
+	}
+	return false
+}
+
+func resolveGuestAgentPath(explicit string) (string, error) {
+	if explicit != "" {
+		abs, err := filepath.Abs(explicit)
+		if err != nil {
+			return "", err
+		}
+		if _, err := os.Stat(abs); err != nil {
+			return "", fmt.Errorf("guest agent binary not found at %q: %w", abs, err)
+		}
+		return abs, nil
+	}
+
+	if envPath := os.Getenv("ACTQEMU_GUEST_AGENT"); envPath != "" {
+		if _, err := os.Stat(envPath); err == nil {
+			return filepath.Abs(envPath)
+		}
+	}
+
+	candidates := []string{}
+	if exe, err := os.Executable(); err == nil {
+		candidates = append(candidates, filepath.Join(filepath.Dir(exe), "actqemu-guest-agent"))
+	}
+	candidates = append(candidates,
+		filepath.Join("bin", "actqemu-guest-agent"),
+		"actqemu-guest-agent",
+	)
+
+	for _, c := range candidates {
+		if info, err := os.Stat(c); err == nil && !info.IsDir() {
+			return filepath.Abs(c)
+		}
+	}
+
+	if found, err := exec.LookPath("actqemu-guest-agent"); err == nil {
+		return found, nil
+	}
+
+	return "", fmt.Errorf("actqemu-guest-agent binary not found; build it with 'make build-agent' or pass --guest-agent")
+}
