@@ -257,3 +257,84 @@ func TestJobExecutorFailureRunsAlwaysAndFailureSteps(t *testing.T) {
 		t.Errorf("expected VM stopped and cleaned even after failure")
 	}
 }
+
+type fakeRuntimeProvisioner struct{}
+
+func (fakeRuntimeProvisioner) EnsureInGuest(_ context.Context, _ guestclient.Client, _ int) (string, error) {
+	return "/usr/bin/node", nil
+}
+
+func TestJobExecutorJSActionLifecycleLIFO(t *testing.T) {
+	wsDir := t.TempDir()
+	for _, name := range []string{"act-a", "act-b"} {
+		dir := filepath.Join(wsDir, name)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		yml := "runs:\n  using: node20\n  pre: pre.js\n  main: main.js\n  post: post.js\n"
+		if err := os.WriteFile(filepath.Join(dir, "action.yml"), []byte(yml), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		for _, f := range []string{"pre.js", "main.js", "post.js"} {
+			if err := os.WriteFile(filepath.Join(dir, f), []byte("// "+f), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+
+	backend := &mockBackend{}
+	client := newMockGuestClient()
+	var order []string
+
+	client.onExecute = func(_ int, opts guestclient.ExecOptions, files map[string][]byte) *guestclient.ExecResult {
+		order = append(order, opts.ExecutionID)
+		if strings.Contains(opts.ExecutionID, "-pre-") {
+			files[opts.Env["GITHUB_STATE"]] = []byte("FROM_PRE=yes\n")
+		}
+		if strings.Contains(opts.ExecutionID, "-post-") && opts.Env["STATE_FROM_PRE"] != "yes" {
+			t.Errorf("expected STATE_FROM_PRE=yes in post %s, got %q", opts.ExecutionID, opts.Env["STATE_FROM_PRE"])
+		}
+		return &guestclient.ExecResult{PID: 1, ExitCode: 0}
+	}
+
+	exec := jobexec.NewExecutor(backend, func(_ virtualization.VMInfo) (guestclient.Client, error) {
+		return client, nil
+	}, nil)
+
+	res, err := exec.Run(context.Background(), jobexec.Options{
+		Workflow: &model.Workflow{Name: "JS Lifecycle"},
+		Job: &model.Job{
+			ID:     "js",
+			RunsOn: []string{"ubuntu-24.04"},
+			Steps: []*model.Step{
+				{ID: "a", Uses: "./act-a"},
+				{ID: "b", Uses: "./act-b"},
+			},
+		},
+		WorkDir:     wsDir,
+		NodeRuntime: fakeRuntimeProvisioner{},
+	})
+	if err != nil {
+		t.Fatalf("Run failed: %v", err)
+	}
+	if res.Status != stepexec.StatusSuccess {
+		t.Fatalf("status = %s, want success", res.Status)
+	}
+
+	wantOrder := []string{
+		"vm-mock-1-pre-1",
+		"vm-mock-1-pre-2",
+		"vm-mock-1-step-1",
+		"vm-mock-1-step-2",
+		"vm-mock-1-post-2", // LIFO!
+		"vm-mock-1-post-1",
+	}
+	if len(order) != len(wantOrder) {
+		t.Fatalf("order = %v, want %v", order, wantOrder)
+	}
+	for i := range wantOrder {
+		if order[i] != wantOrder[i] {
+			t.Errorf("order[%d] = %q, want %q (full: %v)", i, order[i], wantOrder[i], order)
+		}
+	}
+}

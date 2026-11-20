@@ -13,23 +13,25 @@ import (
 
 // Config holds runtime configuration for actqemu.
 type Config struct {
-	WorkDir        string
-	WorkflowPath   string
-	JobID          string
-	EventName      string
-	EventPath      string
-	Secrets        map[string]string
-	Vars           map[string]string
-	CPUs           int
-	MemoryMB       int
-	RetainVMs      bool
-	Verbose        bool
-	ListOnly       bool
-	BootTimeout    time.Duration
-	ImageCacheDir  string
-	VMStateDir     string
-	GuestAgentPath string
-	IncludeGitDir  bool
+	WorkDir         string
+	WorkflowPath    string
+	JobID           string
+	EventName       string
+	EventPath       string
+	Secrets         map[string]string
+	Vars            map[string]string
+	CPUs            int
+	MemoryMB        int
+	RetainVMs       bool
+	Verbose         bool
+	ListOnly        bool
+	BootTimeout     time.Duration
+	ImageCacheDir   string
+	ActionCacheDir  string
+	RuntimeCacheDir string
+	VMStateDir      string
+	GuestAgentPath  string
+	IncludeGitDir   bool
 }
 
 // Default returns a Config populated with sensible XDG-compliant defaults.
@@ -58,16 +60,18 @@ func Default() (*Config, error) {
 	}
 
 	return &Config{
-		WorkDir:       wd,
-		EventName:     "push",
-		Secrets:       make(map[string]string),
-		Vars:          make(map[string]string),
-		CPUs:          2,
-		MemoryMB:      2048,
-		BootTimeout:   3 * time.Minute,
-		ImageCacheDir: filepath.Join(cacheBase, "actqemu", "images"),
-		VMStateDir:    filepath.Join(dataBase, "actqemu", "vms"),
-		IncludeGitDir: false,
+		WorkDir:         wd,
+		EventName:       "push",
+		Secrets:         make(map[string]string),
+		Vars:            make(map[string]string),
+		CPUs:            2,
+		MemoryMB:        2048,
+		BootTimeout:     3 * time.Minute,
+		ImageCacheDir:   filepath.Join(cacheBase, "actqemu", "images"),
+		ActionCacheDir:  filepath.Join(cacheBase, "actqemu", "actions"),
+		RuntimeCacheDir: filepath.Join(cacheBase, "actqemu", "runtimes"),
+		VMStateDir:      filepath.Join(dataBase, "actqemu", "vms"),
+		IncludeGitDir:   false,
 	}, nil
 }
 

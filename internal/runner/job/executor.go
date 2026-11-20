@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"time"
 
+	jsaction "github.com/LucasAVAsco/actqemu/internal/actions/javascript"
+	"github.com/LucasAVAsco/actqemu/internal/actions/resolver"
 	exprctx "github.com/LucasAVAsco/actqemu/internal/expression/context"
 	"github.com/LucasAVAsco/actqemu/internal/expression/evaluator"
 	guestclient "github.com/LucasAVAsco/actqemu/internal/guest/client"
@@ -26,21 +28,25 @@ type ClientFactory func(info virtualization.VMInfo) (guestclient.Client, error)
 
 // Options configures a single job execution.
 type Options struct {
-	Workflow       *model.Workflow
-	Job            *model.Job
-	WorkDir        string
-	EventName      string
-	EventPayload   map[string]any
-	Secrets        map[string]string
-	Vars           map[string]string
-	CPUs           int
-	MemoryMB       int
-	RetainVM       bool
-	Verbose        bool
-	GuestAgentPath string
-	BootTimeout    time.Duration
-	IncludeGitDir  bool
-	Output         io.Writer
+	Workflow        *model.Workflow
+	Job             *model.Job
+	WorkDir         string
+	EventName       string
+	EventPayload    map[string]any
+	Secrets         map[string]string
+	Vars            map[string]string
+	CPUs            int
+	MemoryMB        int
+	RetainVM        bool
+	Verbose         bool
+	GuestAgentPath  string
+	ActionCacheDir  string
+	RuntimeCacheDir string
+	ActionResolver  *resolver.Resolver
+	NodeRuntime     jsaction.RuntimeProvisioner
+	BootTimeout     time.Duration
+	IncludeGitDir   bool
+	Output          io.Writer
 }
 
 // Result captures the overall outcome of a job execution.
@@ -78,6 +84,17 @@ func NewExecutor(backend virtualization.Backend, factory ClientFactory, logger *
 	}
 }
 
+type preparedAction struct {
+	stepIndex      int
+	step           *model.Step
+	actionID       string
+	resolved       *resolver.ResolvedAction
+	guestActionDir string
+	guestNodeBin   string
+	state          map[string]string
+	interpolatedW  map[string]string
+}
+
 // Run executes a single job inside a dedicated virtual machine.
 func (e *Executor) Run(ctx context.Context, opts Options) (*Result, error) {
 	start := time.Now()
@@ -100,6 +117,35 @@ func (e *Executor) Run(ctx context.Context, opts Options) (*Result, error) {
 
 	runnerLabel := opts.Job.PrimaryRunner()
 	fmt.Fprintf(out, "==> Job %q (%s)\n", opts.Job.DisplayName(), runnerLabel)
+
+	// Resolve all `uses:` action references upfront before booting the VM.
+	actResolver := opts.ActionResolver
+	if actResolver == nil {
+		actResolver = resolver.New(opts.ActionCacheDir, e.logger)
+	}
+	resolvedActions := make(map[int]*preparedAction)
+	for i, st := range opts.Job.Steps {
+		if st.Uses == "" {
+			continue
+		}
+		ra, err := actResolver.Resolve(ctx, opts.WorkDir, st.Uses)
+		if err != nil {
+			res.Err = fmt.Errorf("resolving action for step %q: %w", st.DisplayName(i), err)
+			res.Duration = time.Since(start)
+			return res, res.Err
+		}
+		actionID := st.ID
+		if actionID == "" {
+			actionID = fmt.Sprintf("step-%d", i+1)
+		}
+		resolvedActions[i] = &preparedAction{
+			stepIndex: i,
+			step:      st,
+			actionID:  actionID,
+			resolved:  ra,
+			state:     make(map[string]string),
+		}
+	}
 
 	vm, err := e.backend.CreateVM(ctx, virtualization.VMConfig{
 		RunnerLabel:    runnerLabel,
@@ -223,7 +269,6 @@ func (e *Executor) Run(ctx context.Context, opts Options) (*Result, error) {
 		Vars:           opts.Vars,
 	})
 
-	// Merge workflow-level and job-level env into both runtime env and expression env context.
 	if opts.Workflow != nil {
 		for k, v := range opts.Workflow.Env {
 			iv, err := evaluator.Interpolate(v, evalCtx)
@@ -247,14 +292,120 @@ func (e *Executor) Run(ctx context.Context, opts Options) (*Result, error) {
 		evalCtx.Env[k] = iv
 	}
 
-	// Initialize secret masker with all provided secret values.
 	masker := commands.NewMasker()
 	for _, secretVal := range opts.Secrets {
 		masker.Add(secretVal)
 	}
 
-	var pathPrepend []string
-	var firstFailureErr error
+	nodeProvisioner := opts.NodeRuntime
+	if nodeProvisioner == nil {
+		nodeProvisioner = jsaction.NewRuntimeManager(opts.RuntimeCacheDir, e.logger)
+	}
+	jsRunner := jsaction.NewExecutor(gClient)
+
+	// Upload JavaScript actions and ensure Node.js runtimes inside the guest.
+	for i := range opts.Job.Steps {
+		pa, ok := resolvedActions[i]
+		if !ok || pa.resolved.Metadata == nil || !pa.resolved.Metadata.IsJavaScript() {
+			continue
+		}
+		nodeBin, err := nodeProvisioner.EnsureInGuest(ctx, gClient, pa.resolved.Metadata.NodeMajorVersion())
+		if err != nil {
+			res.Err = fmt.Errorf("provisioning Node.js runtime for %q: %w", pa.resolved.Ref.Raw, err)
+			res.Duration = time.Since(start)
+			return res, res.Err
+		}
+		guestDir, err := jsRunner.UploadAction(ctx, fmt.Sprintf("%s-%d", pa.actionID, i+1), pa.resolved.LocalDir)
+		if err != nil {
+			res.Err = err
+			res.Duration = time.Since(start)
+			return res, res.Err
+		}
+		pa.guestNodeBin = nodeBin
+		pa.guestActionDir = guestDir
+	}
+
+	var (
+		pathPrepend     []string
+		firstFailureErr error
+		postStack       []*preparedAction
+	)
+
+	// PRE PHASE: run pre hooks of JavaScript actions in forward order.
+	for i, st := range opts.Job.Steps {
+		pa, ok := resolvedActions[i]
+		if !ok || pa.resolved.Metadata == nil || !pa.resolved.Metadata.IsJavaScript() || pa.resolved.Metadata.Runs.Pre == "" {
+			continue
+		}
+		preCond := pa.resolved.Metadata.Runs.PreIf
+		if preCond == "" {
+			preCond = "always()"
+		}
+		runPre, err := evaluator.EvalCondition(preCond, evalCtx)
+		if err != nil {
+			res.Err = fmt.Errorf("evaluating pre-if for %q: %w", st.DisplayName(i), err)
+			res.Duration = time.Since(start)
+			return res, res.Err
+		}
+		if !runPre {
+			continue
+		}
+
+		withMap, err := interpolateMap(st.With, evalCtx)
+		if err != nil {
+			res.Err = fmt.Errorf("interpolating inputs for pre %q: %w", st.DisplayName(i), err)
+			res.Duration = time.Since(start)
+			return res, res.Err
+		}
+		pa.interpolatedW = withMap
+
+		stepEnv, err := mergeStepEnv(baseEnv, st.Env, evalCtx)
+		if err != nil {
+			res.Err = err
+			res.Duration = time.Since(start)
+			return res, res.Err
+		}
+
+		fmt.Fprintf(out, "\n--- Pre: %s ---\n", masker.Mask(st.DisplayName(i)))
+		stdoutWriter := commands.NewStreamWriter(out, masker, true, opts.Verbose)
+		stderrWriter := commands.NewStreamWriter(out, masker, false, opts.Verbose)
+
+		pRes, runErr := jsRunner.RunPhase(ctx, jsaction.PhaseOptions{
+			ExecutionID:     fmt.Sprintf("%s-pre-%d", vm.ID(), i+1),
+			ActionID:        pa.actionID,
+			Phase:           jsaction.PhasePre,
+			Entrypoint:      pa.resolved.Metadata.Runs.Pre,
+			Action:          pa.resolved,
+			GuestActionDir:  pa.guestActionDir,
+			GuestNodeBin:    pa.guestNodeBin,
+			WorkspaceDir:    guestWorkspace,
+			Env:             stepEnv,
+			With:            withMap,
+			State:           pa.state,
+			ContinueOnError: st.ContinueOnError,
+			Stdout:          stdoutWriter,
+			Stderr:          stderrWriter,
+		})
+		_ = stdoutWriter.Flush()
+		_ = stderrWriter.Flush()
+
+		applyEnvAndPath(baseEnv, evalCtx, &pathPrepend, pRes)
+		for k, v := range pRes.StateUpdates {
+			pa.state[k] = v
+		}
+		if pa.resolved.Metadata.Runs.Post != "" {
+			postStack = append(postStack, pa)
+		}
+		if runErr != nil {
+			fmt.Fprintf(out, "\n[FAILED] Pre %q: %v\n", masker.Mask(st.DisplayName(i)), runErr)
+			if firstFailureErr == nil {
+				firstFailureErr = fmt.Errorf("pre %q failed: %w", st.DisplayName(i), runErr)
+			}
+			evalCtx.JobStatus = "failure"
+		}
+	}
+
+	// MAIN PHASE: execute job steps sequentially.
 	stepRunner := stepexec.NewExecutor(gClient)
 
 	for i, st := range opts.Job.Steps {
@@ -290,87 +441,123 @@ func (e *Executor) Run(ctx context.Context, opts Options) (*Result, error) {
 			continue
 		}
 
-		// Resolve step-level env (for this step only) and interpolate step fields.
-		stepEnv := make(map[string]string, len(baseEnv)+len(st.Env))
-		for k, v := range baseEnv {
-			stepEnv[k] = v
+		stepEnv, err := mergeStepEnv(baseEnv, st.Env, evalCtx)
+		if err != nil {
+			res.Err = fmt.Errorf("evaluating step %q env: %w", stepName, err)
+			res.Duration = time.Since(start)
+			return res, res.Err
 		}
-		stepEvalEnv := make(map[string]string, len(evalCtx.Env)+len(st.Env))
-		for k, v := range evalCtx.Env {
-			stepEvalEnv[k] = v
-		}
-		for k, v := range st.Env {
-			iv, err := evaluator.Interpolate(v, evalCtx)
-			if err != nil {
-				res.Err = fmt.Errorf("evaluating step %q env %q: %w", stepName, k, err)
-				res.Duration = time.Since(start)
-				return res, res.Err
-			}
-			stepEnv[k] = iv
-			stepEvalEnv[k] = iv
-		}
-
-		// Temporarily expose step env inside evalCtx for interpolating run/shell/working-directory.
-		savedEnv := evalCtx.Env
-		evalCtx.Env = stepEvalEnv
-
-		resolvedStep := *st
-		resolvedStep.Env = nil // already merged into stepEnv
-		if resolvedStep.Shell == "" {
-			resolvedStep.Shell = resolveDefaultShell(opts.Workflow, opts.Job)
-		}
-		if resolvedStep.WorkingDirectory == "" {
-			resolvedStep.WorkingDirectory = resolveDefaultWorkDir(opts.Workflow, opts.Job)
-		}
-
-		if resolvedStep.Run != "" {
-			resolvedStep.Run, err = evaluator.Interpolate(resolvedStep.Run, evalCtx)
-			if err != nil {
-				evalCtx.Env = savedEnv
-				res.Err = fmt.Errorf("interpolating step %q run: %w", stepName, err)
-				res.Duration = time.Since(start)
-				return res, res.Err
-			}
-		}
-		if resolvedStep.WorkingDirectory != "" {
-			resolvedStep.WorkingDirectory, err = evaluator.Interpolate(resolvedStep.WorkingDirectory, evalCtx)
-			if err != nil {
-				evalCtx.Env = savedEnv
-				res.Err = fmt.Errorf("interpolating step %q working-directory: %w", stepName, err)
-				res.Duration = time.Since(start)
-				return res, res.Err
-			}
-		}
-		evalCtx.Env = savedEnv
 
 		fmt.Fprintf(out, "\n--- Step %d/%d: %s ---\n", i+1, len(opts.Job.Steps), masker.Mask(stepName))
-
 		stdoutWriter := commands.NewStreamWriter(out, masker, true, opts.Verbose)
 		stderrWriter := commands.NewStreamWriter(out, masker, false, opts.Verbose)
 
-		sRes, runErr := stepRunner.Run(ctx, &resolvedStep, stepexec.Context{
-			StepIndex:    i,
-			ExecutionID:  fmt.Sprintf("%s-step-%d", vm.ID(), i+1),
-			WorkspaceDir: guestWorkspace,
-			Env:          stepEnv,
-			PathPrepend:  pathPrepend,
-			Stdout:       stdoutWriter,
-			Stderr:       stderrWriter,
-		})
+		var (
+			sRes   *stepexec.Result
+			runErr error
+		)
+
+		if pa, isAction := resolvedActions[i]; isAction {
+			if pa.resolved.Ref.Kind == resolver.KindDocker {
+				runErr = fmt.Errorf("Docker action %q is not yet supported (scheduled for Milestone 5)", pa.resolved.Ref.Raw)
+				sRes = &stepexec.Result{Status: stepexec.StatusFailure, Outcome: stepexec.StatusFailure, Conclusion: stepexec.StatusFailure, Err: runErr}
+			} else if !pa.resolved.Metadata.IsJavaScript() {
+				runErr = fmt.Errorf("action type %q for %q is not yet supported (composite actions scheduled for Milestone 4)", pa.resolved.Metadata.Runs.Using, pa.resolved.Ref.Raw)
+				sRes = &stepexec.Result{Status: stepexec.StatusFailure, Outcome: stepexec.StatusFailure, Conclusion: stepexec.StatusFailure, Err: runErr}
+			} else {
+				withMap, wErr := interpolateMap(st.With, evalCtx)
+				if wErr != nil {
+					runErr = fmt.Errorf("interpolating inputs for %q: %w", stepName, wErr)
+					sRes = &stepexec.Result{Status: stepexec.StatusFailure, Outcome: stepexec.StatusFailure, Conclusion: stepexec.StatusFailure, Err: runErr}
+				} else {
+					pa.interpolatedW = withMap
+					var timeout time.Duration
+					if st.TimeoutMinutes > 0 {
+						timeout = time.Duration(st.TimeoutMinutes) * time.Minute
+					}
+					sRes, runErr = jsRunner.RunPhase(ctx, jsaction.PhaseOptions{
+						ExecutionID:     fmt.Sprintf("%s-step-%d", vm.ID(), i+1),
+						ActionID:        pa.actionID,
+						Phase:           jsaction.PhaseMain,
+						Entrypoint:      pa.resolved.Metadata.Runs.Main,
+						Action:          pa.resolved,
+						GuestActionDir:  pa.guestActionDir,
+						GuestNodeBin:    pa.guestNodeBin,
+						WorkspaceDir:    guestWorkspace,
+						Env:             stepEnv,
+						With:            withMap,
+						State:           pa.state,
+						ContinueOnError: st.ContinueOnError,
+						Timeout:         timeout,
+						Stdout:          stdoutWriter,
+						Stderr:          stderrWriter,
+					})
+					for k, v := range sRes.StateUpdates {
+						pa.state[k] = v
+					}
+					if pa.resolved.Metadata.Runs.Post != "" && !inPostStack(postStack, pa) {
+						postStack = append(postStack, pa)
+					}
+				}
+			}
+		} else {
+			// Shell `run:` step
+			stepEvalEnv := make(map[string]string, len(evalCtx.Env)+len(st.Env))
+			for k, v := range evalCtx.Env {
+				stepEvalEnv[k] = v
+			}
+			for k := range st.Env {
+				stepEvalEnv[k] = stepEnv[k]
+			}
+
+			savedEnv := evalCtx.Env
+			evalCtx.Env = stepEvalEnv
+
+			resolvedStep := *st
+			resolvedStep.Env = nil
+			if resolvedStep.Shell == "" {
+				resolvedStep.Shell = resolveDefaultShell(opts.Workflow, opts.Job)
+			}
+			if resolvedStep.WorkingDirectory == "" {
+				resolvedStep.WorkingDirectory = resolveDefaultWorkDir(opts.Workflow, opts.Job)
+			}
+
+			if resolvedStep.Run != "" {
+				resolvedStep.Run, err = evaluator.Interpolate(resolvedStep.Run, evalCtx)
+				if err != nil {
+					evalCtx.Env = savedEnv
+					res.Err = fmt.Errorf("interpolating step %q run: %w", stepName, err)
+					res.Duration = time.Since(start)
+					return res, res.Err
+				}
+			}
+			if resolvedStep.WorkingDirectory != "" {
+				resolvedStep.WorkingDirectory, err = evaluator.Interpolate(resolvedStep.WorkingDirectory, evalCtx)
+				if err != nil {
+					evalCtx.Env = savedEnv
+					res.Err = fmt.Errorf("interpolating step %q working-directory: %w", stepName, err)
+					res.Duration = time.Since(start)
+					return res, res.Err
+				}
+			}
+			evalCtx.Env = savedEnv
+
+			sRes, runErr = stepRunner.Run(ctx, &resolvedStep, stepexec.Context{
+				StepIndex:    i,
+				ExecutionID:  fmt.Sprintf("%s-step-%d", vm.ID(), i+1),
+				WorkspaceDir: guestWorkspace,
+				Env:          stepEnv,
+				PathPrepend:  pathPrepend,
+				Stdout:       stdoutWriter,
+				Stderr:       stderrWriter,
+			})
+		}
+
 		_ = stdoutWriter.Flush()
 		_ = stderrWriter.Flush()
 
 		res.StepResults = append(res.StepResults, sRes)
-
-		// Apply GITHUB_ENV and GITHUB_PATH mutations strictly for subsequent steps.
-		for k, v := range sRes.EnvUpdates {
-			baseEnv[k] = v
-			evalCtx.Env[k] = v
-		}
-		if len(sRes.PathPrepend) > 0 {
-			// Prepend newly added paths ahead of earlier ones, matching GitHub Actions behavior.
-			pathPrepend = append(sRes.PathPrepend, pathPrepend...)
-		}
+		applyEnvAndPath(baseEnv, evalCtx, &pathPrepend, sRes)
 
 		if st.ID != "" {
 			evalCtx.Steps[st.ID] = &exprctx.StepContext{
@@ -386,6 +573,54 @@ func (e *Executor) Run(ctx context.Context, opts Options) (*Result, error) {
 				firstFailureErr = fmt.Errorf("step %q failed: %w", stepName, runErr)
 			}
 			evalCtx.JobStatus = "failure"
+		}
+	}
+
+	// POST PHASE: run post hooks in reverse (LIFO) order, even after step failures.
+	for idx := len(postStack) - 1; idx >= 0; idx-- {
+		pa := postStack[idx]
+		postCond := pa.resolved.Metadata.Runs.PostIf
+		if postCond == "" {
+			postCond = "always()"
+		}
+		runPost, err := evaluator.EvalCondition(postCond, evalCtx)
+		if err != nil || !runPost {
+			continue
+		}
+
+		stepEnv, err := mergeStepEnv(baseEnv, pa.step.Env, evalCtx)
+		if err != nil {
+			continue
+		}
+
+		fmt.Fprintf(out, "\n--- Post: %s ---\n", masker.Mask(pa.step.DisplayName(pa.stepIndex)))
+		stdoutWriter := commands.NewStreamWriter(out, masker, true, opts.Verbose)
+		stderrWriter := commands.NewStreamWriter(out, masker, false, opts.Verbose)
+
+		pRes, pErr := jsRunner.RunPhase(ctx, jsaction.PhaseOptions{
+			ExecutionID:     fmt.Sprintf("%s-post-%d", vm.ID(), pa.stepIndex+1),
+			ActionID:        pa.actionID,
+			Phase:           jsaction.PhasePost,
+			Entrypoint:      pa.resolved.Metadata.Runs.Post,
+			Action:          pa.resolved,
+			GuestActionDir:  pa.guestActionDir,
+			GuestNodeBin:    pa.guestNodeBin,
+			WorkspaceDir:    guestWorkspace,
+			Env:             stepEnv,
+			With:            pa.interpolatedW,
+			State:           pa.state,
+			ContinueOnError: pa.step.ContinueOnError,
+			Stdout:          stdoutWriter,
+			Stderr:          stderrWriter,
+		})
+		_ = stdoutWriter.Flush()
+		_ = stderrWriter.Flush()
+		applyEnvAndPath(baseEnv, evalCtx, &pathPrepend, pRes)
+		if pErr != nil {
+			fmt.Fprintf(out, "\n[FAILED] Post %q: %v\n", masker.Mask(pa.step.DisplayName(pa.stepIndex)), pErr)
+			if firstFailureErr == nil {
+				firstFailureErr = fmt.Errorf("post %q failed: %w", pa.step.DisplayName(pa.stepIndex), pErr)
+			}
 		}
 	}
 
@@ -409,6 +644,55 @@ func (e *Executor) Run(ctx context.Context, opts Options) (*Result, error) {
 	res.Status = stepexec.StatusSuccess
 	fmt.Fprintf(out, "\n==> Job %q succeeded (%s)\n", opts.Job.DisplayName(), res.Duration.Round(time.Millisecond))
 	return res, nil
+}
+
+func mergeStepEnv(baseEnv, stepOverrides map[string]string, evalCtx *exprctx.EvalContext) (map[string]string, error) {
+	merged := make(map[string]string, len(baseEnv)+len(stepOverrides))
+	for k, v := range baseEnv {
+		merged[k] = v
+	}
+	for k, v := range stepOverrides {
+		iv, err := evaluator.Interpolate(v, evalCtx)
+		if err != nil {
+			return nil, fmt.Errorf("env %q: %w", k, err)
+		}
+		merged[k] = iv
+	}
+	return merged, nil
+}
+
+func interpolateMap(m map[string]string, evalCtx *exprctx.EvalContext) (map[string]string, error) {
+	out := make(map[string]string, len(m))
+	for k, v := range m {
+		iv, err := evaluator.Interpolate(v, evalCtx)
+		if err != nil {
+			return nil, fmt.Errorf("input %q: %w", k, err)
+		}
+		out[k] = iv
+	}
+	return out, nil
+}
+
+func applyEnvAndPath(baseEnv map[string]string, evalCtx *exprctx.EvalContext, pathPrepend *[]string, sRes *stepexec.Result) {
+	if sRes == nil {
+		return
+	}
+	for k, v := range sRes.EnvUpdates {
+		baseEnv[k] = v
+		evalCtx.Env[k] = v
+	}
+	if len(sRes.PathPrepend) > 0 {
+		*pathPrepend = append(sRes.PathPrepend, *pathPrepend...)
+	}
+}
+
+func inPostStack(stack []*preparedAction, target *preparedAction) bool {
+	for _, item := range stack {
+		if item == target {
+			return true
+		}
+	}
+	return false
 }
 
 func resolveDefaultShell(wf *model.Workflow, j *model.Job) string {

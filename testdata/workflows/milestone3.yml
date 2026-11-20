@@ -1,0 +1,22 @@
+name: Milestone 3 JavaScript Action Test
+
+on: push
+
+jobs:
+  js_test:
+    runs-on: ubuntu-24.04
+    outputs:
+      final_greeting: ${{ steps.greet.outputs.greeting }}
+
+    steps:
+      - id: greet
+        name: Run local JS action
+        uses: ./testdata/actions/local-js
+        with:
+          who-to-greet: "QEMU"
+
+      - name: Verify JS action outputs and env
+        run: |
+          echo "SHELL_STEP_RUNNING"
+          echo "Greeting=${{ steps.greet.outputs.greeting }}"
+          echo "EnvFromJS=$JS_ACTION_ENV"

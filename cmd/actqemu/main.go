@@ -201,21 +201,23 @@ func runWorkflows(ctx context.Context, cfg *config.Config) error {
 			j := wf.Jobs[jobID]
 			ranAny = true
 			_, err := executor.Run(ctx, jobexec.Options{
-				Workflow:       wf,
-				Job:            j,
-				WorkDir:        cfg.WorkDir,
-				EventName:      cfg.EventName,
-				EventPayload:   eventPayload,
-				Secrets:        cfg.Secrets,
-				Vars:           cfg.Vars,
-				CPUs:           cfg.CPUs,
-				MemoryMB:       cfg.MemoryMB,
-				RetainVM:       cfg.RetainVMs,
-				Verbose:        cfg.Verbose,
-				GuestAgentPath: cfg.GuestAgentPath,
-				BootTimeout:    cfg.BootTimeout,
-				IncludeGitDir:  cfg.IncludeGitDir,
-				Output:         os.Stdout,
+				Workflow:        wf,
+				Job:             j,
+				WorkDir:         cfg.WorkDir,
+				EventName:       cfg.EventName,
+				EventPayload:    eventPayload,
+				Secrets:         cfg.Secrets,
+				Vars:            cfg.Vars,
+				CPUs:            cfg.CPUs,
+				MemoryMB:        cfg.MemoryMB,
+				RetainVM:        cfg.RetainVMs,
+				Verbose:         cfg.Verbose,
+				GuestAgentPath:  cfg.GuestAgentPath,
+				ActionCacheDir:  cfg.ActionCacheDir,
+				RuntimeCacheDir: cfg.RuntimeCacheDir,
+				BootTimeout:     cfg.BootTimeout,
+				IncludeGitDir:   cfg.IncludeGitDir,
+				Output:          os.Stdout,
 			})
 			if err != nil {
 				return err

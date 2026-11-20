@@ -165,3 +165,75 @@ func TestMilestone2EndToEndKVM(t *testing.T) {
 		}
 	}
 }
+
+func TestMilestone3EndToEndKVM(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+
+	cfg, err := config.Default()
+	if err != nil {
+		t.Fatalf("config.Default: %v", err)
+	}
+	repoRoot, agentBin, _, backend := setupIntegrationBackend(t, ctx)
+
+	wfPath := filepath.Join(repoRoot, "testdata", "workflows", "milestone3.yml")
+	wf, err := parser.ParseFile(wfPath)
+	if err != nil {
+		t.Fatalf("parsing milestone3 workflow: %v", err)
+	}
+
+	var output bytes.Buffer
+	executor := jobexec.NewExecutor(backend, nil, logging.New(os.Stderr, true))
+	res, err := executor.Run(ctx, jobexec.Options{
+		Workflow:        wf,
+		Job:             wf.Jobs["js_test"],
+		WorkDir:         repoRoot,
+		EventName:       "push",
+		CPUs:            2,
+		MemoryMB:        2048,
+		RetainVM:        false,
+		GuestAgentPath:  agentBin,
+		ActionCacheDir:  cfg.ActionCacheDir,
+		RuntimeCacheDir: cfg.RuntimeCacheDir,
+		BootTimeout:     3 * time.Minute,
+		Output:          &output,
+	})
+	t.Logf("Job output:\n%s", output.String())
+	if err != nil {
+		t.Fatalf("job execution failed: %v", err)
+	}
+	if res.Status != stepexec.StatusSuccess {
+		t.Fatalf("job status = %s, want success", res.Status)
+	}
+	if res.Outputs["final_greeting"] != "Hello, QEMU!" {
+		t.Errorf("job output final_greeting = %q, want 'Hello, QEMU!'", res.Outputs["final_greeting"])
+	}
+
+	outStr := output.String()
+	for _, expected := range []string{
+		"PRE_HOOK_RUNNING",
+		"MAIN_HOOK_RUNNING pre_token=ready-from-pre",
+		"[notice] Greeting generated: Hello, QEMU!",
+		"Leaked ***",
+		"SHELL_STEP_RUNNING",
+		"Greeting=Hello, QEMU!",
+		"EnvFromJS=set-by-js",
+		"POST_HOOK_RUNNING cleanup_flag=verified-cleanup",
+	} {
+		if !strings.Contains(outStr, expected) {
+			t.Errorf("expected output to contain %q", expected)
+		}
+	}
+	if strings.Contains(outStr, "js-action-secret-77") {
+		t.Errorf("secret js-action-secret-77 leaked in output")
+	}
+
+	// Verify lifecycle ordering: PRE -> MAIN -> SHELL -> POST
+	preIdx := strings.Index(outStr, "PRE_HOOK_RUNNING")
+	mainIdx := strings.Index(outStr, "MAIN_HOOK_RUNNING")
+	shellIdx := strings.Index(outStr, "SHELL_STEP_RUNNING")
+	postIdx := strings.Index(outStr, "POST_HOOK_RUNNING")
+	if !(preIdx < mainIdx && mainIdx < shellIdx && shellIdx < postIdx) {
+		t.Errorf("invalid lifecycle order: pre=%d main=%d shell=%d post=%d", preIdx, mainIdx, shellIdx, postIdx)
+	}
+}
