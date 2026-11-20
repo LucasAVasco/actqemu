@@ -22,6 +22,7 @@ type Config struct {
 	Vars            map[string]string
 	CPUs            int
 	MemoryMB        int
+	MaxParallel     int
 	RetainVMs       bool
 	Verbose         bool
 	ListOnly        bool
@@ -66,6 +67,7 @@ func Default() (*Config, error) {
 		Vars:            make(map[string]string),
 		CPUs:            2,
 		MemoryMB:        2048,
+		MaxParallel:     2,
 		BootTimeout:     3 * time.Minute,
 		ImageCacheDir:   filepath.Join(cacheBase, "actqemu", "images"),
 		ActionCacheDir:  filepath.Join(cacheBase, "actqemu", "actions"),

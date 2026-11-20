@@ -1,0 +1,37 @@
+name: Milestone 4 Multi-Job Matrix & Composite Test
+
+on: push
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: true
+      max-parallel: 2
+      matrix:
+        variant: [alpha, beta]
+    outputs:
+      last_tag: ${{ steps.comp.outputs.tag }}
+
+    steps:
+      - id: comp
+        name: Run composite action
+        uses: ./testdata/actions/local-composite
+        with:
+          variant: ${{ matrix.variant }}
+
+      - name: Check propagated env from composite
+        run: echo "MATRIX_DONE variant=${{ matrix.variant }} env=$COMPOSITE_ENV out=${{ steps.comp.outputs.tag }}"
+
+  verify:
+    runs-on: ubuntu-24.04
+    needs: build
+    steps:
+      - name: Verify upstream needs
+        run: echo "VERIFY_OK needs_result=${{ needs.build.result }} tag=${{ needs.build.outputs.last_tag }}"
+
+  skipped_job:
+    runs-on: ubuntu-24.04
+    if: false
+    steps:
+      - run: echo "MUST_NOT_RUN"

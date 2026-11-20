@@ -29,6 +29,20 @@ type Branding struct {
 	Color string `yaml:"color"`
 }
 
+// CompositeStep defines a single step inside a composite action's runs.steps list.
+type CompositeStep struct {
+	ID               string            `yaml:"id"`
+	Name             string            `yaml:"name"`
+	If               string            `yaml:"if"`
+	Run              string            `yaml:"run"`
+	Uses             string            `yaml:"uses"`
+	Shell            string            `yaml:"shell"`
+	WorkingDirectory string            `yaml:"working-directory"`
+	Env              map[string]string `yaml:"env"`
+	With             map[string]string `yaml:"with"`
+	ContinueOnError  bool              `yaml:"continue-on-error"`
+}
+
 // Runs describes how the action is executed.
 type Runs struct {
 	Using          string            `yaml:"using"`
@@ -37,6 +51,7 @@ type Runs struct {
 	PreIf          string            `yaml:"pre-if"`
 	Post           string            `yaml:"post"`
 	PostIf         string            `yaml:"post-if"`
+	Steps          []CompositeStep   `yaml:"steps"`
 	Image          string            `yaml:"image"`
 	Entrypoint     string            `yaml:"entrypoint"`
 	PreEntrypoint  string            `yaml:"pre-entrypoint"`
@@ -126,7 +141,14 @@ func (a *Action) Validate() error {
 			}
 		}
 	case using == "composite":
-		// Composite steps are validated by the composite executor in Milestone 4.
+		if len(a.Runs.Steps) == 0 {
+			return fmt.Errorf("composite action must define at least one step in 'runs.steps'")
+		}
+		for i, st := range a.Runs.Steps {
+			if strings.TrimSpace(st.Run) == "" && strings.TrimSpace(st.Uses) == "" {
+				return fmt.Errorf("composite step %d must specify either 'run' or 'uses'", i+1)
+			}
+		}
 	case using == "docker":
 		if strings.TrimSpace(a.Runs.Image) == "" {
 			return fmt.Errorf("Docker action missing required 'runs.image'")
@@ -140,6 +162,11 @@ func (a *Action) Validate() error {
 // IsJavaScript reports whether this action runs on a Node.js runtime.
 func (a *Action) IsJavaScript() bool {
 	return isNodeRuntime(strings.ToLower(strings.TrimSpace(a.Runs.Using)))
+}
+
+// IsComposite reports whether this action is a composite action.
+func (a *Action) IsComposite() bool {
+	return strings.EqualFold(strings.TrimSpace(a.Runs.Using), "composite")
 }
 
 // NodeMajorVersion returns the target Node.js major version (20 or 24) for JS actions.

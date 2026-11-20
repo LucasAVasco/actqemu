@@ -48,8 +48,11 @@ runs:
 		t.Fatalf("node24 parse = (%+v, %v)", act24, err)
 	}
 
-	if _, err := ParseBytes([]byte("runs:\n  using: composite\n")); err != nil {
-		t.Errorf("composite parse failed: %v", err)
+	if actComp, err := ParseBytes([]byte("runs:\n  using: composite\n  steps:\n    - run: echo ok\n")); err != nil || !actComp.IsComposite() {
+		t.Errorf("composite parse failed: (%+v, %v)", actComp, err)
+	}
+	if _, err := ParseBytes([]byte("runs:\n  using: composite\n")); err == nil {
+		t.Errorf("expected error for composite action with no steps")
 	}
 	if _, err := ParseBytes([]byte("runs:\n  using: docker\n  image: Dockerfile\n")); err != nil {
 		t.Errorf("docker parse failed: %v", err)

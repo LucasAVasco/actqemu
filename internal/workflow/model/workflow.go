@@ -13,15 +13,44 @@ type Defaults struct {
 	Run RunDefaults
 }
 
+// Concurrency describes workflow-level or job-level concurrency controls.
+type Concurrency struct {
+	Group            string
+	CancelInProgress bool
+}
+
+// Matrix defines strategy.matrix dimensions, include, and exclude rules.
+type Matrix struct {
+	Dimensions map[string][]any
+	Include    []map[string]any
+	Exclude    []map[string]any
+}
+
+// Strategy defines job execution strategy (matrix, fail-fast, max-parallel).
+type Strategy struct {
+	Matrix      *Matrix
+	FailFast    *bool
+	MaxParallel int
+}
+
+// IsFailFast returns true unless fail-fast is explicitly set to false.
+func (s *Strategy) IsFailFast() bool {
+	if s == nil || s.FailFast == nil {
+		return true
+	}
+	return *s.FailFast
+}
+
 // Workflow represents a parsed GitHub Actions workflow definition.
 type Workflow struct {
-	Name     string
-	FilePath string
-	On       []string
-	Env      map[string]string
-	Defaults Defaults
-	Jobs     map[string]*Job
-	JobOrder []string
+	Name        string
+	FilePath    string
+	On          []string
+	Env         map[string]string
+	Defaults    Defaults
+	Concurrency *Concurrency
+	Jobs        map[string]*Job
+	JobOrder    []string
 }
 
 // Job represents a single job within a workflow.
@@ -34,6 +63,8 @@ type Job struct {
 	Env             map[string]string
 	Defaults        Defaults
 	Outputs         map[string]string
+	Strategy        *Strategy
+	Concurrency     *Concurrency
 	Steps           []*Step
 	TimeoutMinutes  int
 	ContinueOnError bool

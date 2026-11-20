@@ -1,0 +1,116 @@
+package scheduler
+
+import (
+	"context"
+	"errors"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	exprctx "github.com/LucasAVAsco/actqemu/internal/expression/context"
+	jobexec "github.com/LucasAVAsco/actqemu/internal/runner/job"
+	stepexec "github.com/LucasAVAsco/actqemu/internal/runner/step"
+	"github.com/LucasAVAsco/actqemu/internal/workflow/model"
+	"github.com/LucasAVAsco/actqemu/internal/workflow/planner"
+)
+
+func TestSchedulerConcurrencyNeedsAndOutputs(t *testing.T) {
+	wf := &model.Workflow{
+		Name:     "Parallel",
+		JobOrder: []string{"a", "b", "join", "skipped"},
+		Jobs: map[string]*model.Job{
+			"a":       {ID: "a", RunsOn: []string{"ubuntu-24.04"}},
+			"b":       {ID: "b", RunsOn: []string{"ubuntu-24.04"}},
+			"join":    {ID: "join", RunsOn: []string{"ubuntu-24.04"}, Needs: []string{"a", "b"}},
+			"skipped": {ID: "skipped", RunsOn: []string{"ubuntu-24.04"}, If: "false"},
+		},
+	}
+	plan, err := planner.BuildPlan(wf, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var active, peak atomic.Int32
+	var joinSawOutputs bool
+
+	summary, err := Run(context.Background(), plan, func(_ context.Context, pj *planner.PlannedJob, needs map[string]*exprctx.NeedContext) (*jobexec.Result, error) {
+		cur := active.Add(1)
+		for {
+			prev := peak.Load()
+			if cur <= prev || peak.CompareAndSwap(prev, cur) {
+				break
+			}
+		}
+		time.Sleep(30 * time.Millisecond)
+		active.Add(-1)
+
+		if pj.JobID == "join" {
+			if needs["a"].Outputs["val"] == "from-a" && needs["b"].Outputs["val"] == "from-b" && needs["a"].Result == "success" {
+				joinSawOutputs = true
+			}
+		}
+		return &jobexec.Result{
+			JobID:   pj.JobID,
+			Status:  stepexec.StatusSuccess,
+			Outputs: map[string]string{"val": "from-" + pj.JobID},
+		}, nil
+	}, Options{MaxConcurrent: 2})
+
+	if err != nil {
+		t.Fatalf("scheduler.Run failed: %v", err)
+	}
+	if peak.Load() < 2 {
+		t.Errorf("expected concurrent execution (peak >= 2), got peak=%d", peak.Load())
+	}
+	if !joinSawOutputs {
+		t.Error("downstream join job did not receive upstream outputs/results")
+	}
+	if summary.Results["skipped"].Status != stepexec.StatusSkipped {
+		t.Errorf("skipped job status = %s, want skipped", summary.Results["skipped"].Status)
+	}
+}
+
+func TestSchedulerFailFastCancelsSiblings(t *testing.T) {
+	ff := true
+	wf := &model.Workflow{
+		Name:     "FailFast",
+		JobOrder: []string{"m"},
+		Jobs: map[string]*model.Job{
+			"m": {
+				ID:     "m",
+				RunsOn: []string{"ubuntu-24.04"},
+				Strategy: &model.Strategy{
+					FailFast: &ff,
+					Matrix: &model.Matrix{
+						Dimensions: map[string][]any{"n": {1, 2}},
+					},
+				},
+			},
+		},
+	}
+	plan, err := planner.BuildPlan(wf, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var siblingCancelled atomic.Bool
+	summary, err := Run(context.Background(), plan, func(ctx context.Context, pj *planner.PlannedJob, _ map[string]*exprctx.NeedContext) (*jobexec.Result, error) {
+		if pj.Matrix["n"] == 1 {
+			return &jobexec.Result{JobID: pj.JobID, Status: stepexec.StatusFailure}, errors.New("boom")
+		}
+		select {
+		case <-ctx.Done():
+			siblingCancelled.Store(true)
+			return &jobexec.Result{JobID: pj.JobID, Status: stepexec.StatusCancelled}, nil
+		case <-time.After(2 * time.Second):
+			return &jobexec.Result{JobID: pj.JobID, Status: stepexec.StatusSuccess}, nil
+		}
+	}, Options{MaxConcurrent: 2})
+
+	if err == nil || !summary.Failed {
+		t.Fatal("expected scheduler to report failure")
+	}
+	if !siblingCancelled.Load() {
+		t.Error("expected fail-fast to cancel sibling matrix job")
+	}
+}

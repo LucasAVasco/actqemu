@@ -3,22 +3,29 @@ package main
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"text/tabwriter"
 
 	"github.com/spf13/cobra"
 
 	"github.com/LucasAVAsco/actqemu/internal/config"
+	"github.com/LucasAVAsco/actqemu/internal/events"
+	exprctx "github.com/LucasAVAsco/actqemu/internal/expression/context"
 	"github.com/LucasAVAsco/actqemu/internal/logging"
+	"github.com/LucasAVAsco/actqemu/internal/runner/environment"
 	jobexec "github.com/LucasAVAsco/actqemu/internal/runner/job"
 	"github.com/LucasAVAsco/actqemu/internal/virtualization/qemu"
 	"github.com/LucasAVAsco/actqemu/internal/workflow/discovery"
 	"github.com/LucasAVAsco/actqemu/internal/workflow/model"
+	"github.com/LucasAVAsco/actqemu/internal/workflow/planner"
+	"github.com/LucasAVAsco/actqemu/internal/workflow/scheduler"
 )
 
 func main() {
@@ -26,6 +33,17 @@ func main() {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		os.Exit(1)
 	}
+}
+
+type syncWriter struct {
+	mu sync.Mutex
+	w  io.Writer
+}
+
+func (s *syncWriter) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.w.Write(p)
 }
 
 func execute() error {
@@ -89,7 +107,7 @@ func execute() error {
 	}
 
 	rootCmd.Flags().StringVarP(&cfg.WorkflowPath, "workflows", "W", "", "Path to workflow file or directory (default .github/workflows)")
-	rootCmd.Flags().StringVarP(&cfg.JobID, "job", "j", "", "Run only the specified job ID")
+	rootCmd.Flags().StringVarP(&cfg.JobID, "job", "j", "", "Run only the specified job ID (and its dependencies)")
 	rootCmd.Flags().StringVarP(&cfg.EventPath, "eventpath", "e", "", "Path to JSON event payload file")
 	rootCmd.Flags().StringArrayVarP(&secretFlags, "secret", "s", nil, "Provide secret as KEY=VALUE (or KEY to read from env)")
 	rootCmd.Flags().StringVar(&secretFile, "secret-file", "", "Load secrets from a dotenv-style file")
@@ -97,6 +115,7 @@ func execute() error {
 	rootCmd.Flags().BoolVar(&cfg.ListOnly, "list", false, "List discovered workflows and jobs without running")
 	rootCmd.Flags().IntVar(&cfg.CPUs, "cpus", cfg.CPUs, "Number of vCPUs allocated per VM")
 	rootCmd.Flags().StringVar(&memoryStr, "memory", "2G", "Memory allocated per VM (e.g. 2G, 4096M)")
+	rootCmd.Flags().IntVar(&cfg.MaxParallel, "max-parallel", cfg.MaxParallel, "Maximum number of concurrent job VMs")
 	rootCmd.Flags().BoolVar(&cfg.RetainVMs, "retain-vms", false, "Keep VMs running and preserve disks after execution for debugging")
 	rootCmd.Flags().BoolVarP(&cfg.Verbose, "verbose", "v", false, "Enable verbose debug logging")
 	rootCmd.Flags().StringVar(&cfg.GuestAgentPath, "guest-agent", "", "Path to compiled actqemu-guest-agent binary")
@@ -167,9 +186,9 @@ func runWorkflows(ctx context.Context, cfg *config.Config) error {
 		return printWorkflowList(workflows)
 	}
 
-	var eventPayload map[string]any
+	var customEvent map[string]any
 	if cfg.EventPath != "" {
-		eventPayload, err = config.LoadEventPayload(cfg.EventPath)
+		customEvent, err = config.LoadEventPayload(cfg.EventPath)
 		if err != nil {
 			return err
 		}
@@ -188,21 +207,43 @@ func runWorkflows(ctx context.Context, cfg *config.Config) error {
 	}
 
 	executor := jobexec.NewExecutor(backend, nil, logger)
+	outWriter := &syncWriter{w: os.Stdout}
+	gitInfo := environment.DetectGitInfo(cfg.WorkDir)
 	ranAny := false
 
 	for _, wf := range workflows {
 		if !matchesEvent(wf, cfg.EventName) && cfg.WorkflowPath == "" {
 			continue
 		}
-		for _, jobID := range wf.JobOrder {
-			if cfg.JobID != "" && cfg.JobID != jobID {
+		if cfg.JobID != "" {
+			if _, ok := wf.Jobs[cfg.JobID]; !ok {
 				continue
 			}
-			j := wf.Jobs[jobID]
-			ranAny = true
-			_, err := executor.Run(ctx, jobexec.Options{
+		}
+
+		plan, err := planner.BuildPlan(wf, cfg.JobID)
+		if err != nil {
+			return err
+		}
+
+		eventPayload := events.BuildPayload(cfg.EventName, gitInfo, customEvent)
+		baseCtx, _ := environment.Build(environment.BuildOptions{
+			HostWorkDir:  cfg.WorkDir,
+			WorkflowName: wf.Name,
+			EventName:    cfg.EventName,
+			EventPayload: eventPayload,
+			Secrets:      cfg.Secrets,
+			Vars:         cfg.Vars,
+		})
+
+		ranAny = true
+		_, err = scheduler.Run(ctx, plan, func(runCtx context.Context, pj *planner.PlannedJob, needs map[string]*exprctx.NeedContext) (*jobexec.Result, error) {
+			return executor.Run(runCtx, jobexec.Options{
 				Workflow:        wf,
-				Job:             j,
+				Job:             pj.Job,
+				InstanceName:    pj.InstanceID,
+				Matrix:          pj.Matrix,
+				Needs:           needs,
 				WorkDir:         cfg.WorkDir,
 				EventName:       cfg.EventName,
 				EventPayload:    eventPayload,
@@ -217,11 +258,14 @@ func runWorkflows(ctx context.Context, cfg *config.Config) error {
 				RuntimeCacheDir: cfg.RuntimeCacheDir,
 				BootTimeout:     cfg.BootTimeout,
 				IncludeGitDir:   cfg.IncludeGitDir,
-				Output:          os.Stdout,
+				Output:          outWriter,
 			})
-			if err != nil {
-				return err
-			}
+		}, scheduler.Options{
+			MaxConcurrent: cfg.MaxParallel,
+			BaseContext:   baseCtx,
+		})
+		if err != nil {
+			return err
 		}
 	}
 
@@ -238,11 +282,11 @@ func printWorkflowList(workflows []*model.Workflow) error {
 	tw := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
 	fmt.Fprintln(tw, "WORKFLOW\tJOB ID\tRUNNER\tEVENTS\tFILE")
 	for _, wf := range workflows {
-		events := strings.Join(wf.On, ",")
+		eventsStr := strings.Join(wf.On, ",")
 		for _, id := range wf.JobOrder {
 			j := wf.Jobs[id]
 			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n",
-				wf.Name, j.ID, j.PrimaryRunner(), events, wf.FilePath)
+				wf.Name, j.ID, j.PrimaryRunner(), eventsStr, wf.FilePath)
 		}
 	}
 	return tw.Flush()

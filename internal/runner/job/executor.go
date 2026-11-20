@@ -9,8 +9,10 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/LucasAVAsco/actqemu/internal/actions/composite"
 	jsaction "github.com/LucasAVAsco/actqemu/internal/actions/javascript"
 	"github.com/LucasAVAsco/actqemu/internal/actions/resolver"
+	"github.com/LucasAVAsco/actqemu/internal/events"
 	exprctx "github.com/LucasAVAsco/actqemu/internal/expression/context"
 	"github.com/LucasAVAsco/actqemu/internal/expression/evaluator"
 	guestclient "github.com/LucasAVAsco/actqemu/internal/guest/client"
@@ -30,6 +32,9 @@ type ClientFactory func(info virtualization.VMInfo) (guestclient.Client, error)
 type Options struct {
 	Workflow        *model.Workflow
 	Job             *model.Job
+	InstanceName    string
+	Matrix          map[string]any
+	Needs           map[string]*exprctx.NeedContext
 	WorkDir         string
 	EventName       string
 	EventPayload    map[string]any
@@ -116,7 +121,18 @@ func (e *Executor) Run(ctx context.Context, opts Options) (*Result, error) {
 	}
 
 	runnerLabel := opts.Job.PrimaryRunner()
-	fmt.Fprintf(out, "==> Job %q (%s)\n", opts.Job.DisplayName(), runnerLabel)
+	if len(opts.Matrix) > 0 {
+		mCtx := exprctx.New()
+		mCtx.Matrix = opts.Matrix
+		if interp, iErr := evaluator.Interpolate(runnerLabel, mCtx); iErr == nil && interp != "" {
+			runnerLabel = interp
+		}
+	}
+	displayJob := opts.InstanceName
+	if displayJob == "" {
+		displayJob = opts.Job.DisplayName()
+	}
+	fmt.Fprintf(out, "==> Job %q (%s)\n", displayJob, runnerLabel)
 
 	// Resolve all `uses:` action references upfront before booting the VM.
 	actResolver := opts.ActionResolver
@@ -231,10 +247,8 @@ func (e *Executor) Run(ctx context.Context, opts Options) (*Result, error) {
 
 	// Upload event payload JSON to GITHUB_EVENT_PATH inside the guest.
 	eventPathGuest := "/tmp/actqemu/event.json"
-	eventPayload := opts.EventPayload
-	if eventPayload == nil {
-		eventPayload = map[string]any{}
-	}
+	gitInfo := environment.DetectGitInfo(opts.WorkDir)
+	eventPayload := events.BuildPayload(opts.EventName, gitInfo, opts.EventPayload)
 	eventBytes, err := json.MarshalIndent(eventPayload, "", "  ")
 	if err != nil {
 		res.Err = fmt.Errorf("marshaling event payload: %w", err)
@@ -268,6 +282,12 @@ func (e *Executor) Run(ctx context.Context, opts Options) (*Result, error) {
 		Secrets:        opts.Secrets,
 		Vars:           opts.Vars,
 	})
+	for k, v := range opts.Matrix {
+		evalCtx.Matrix[k] = v
+	}
+	for k, v := range opts.Needs {
+		evalCtx.Needs[k] = v
+	}
 
 	if opts.Workflow != nil {
 		for k, v := range opts.Workflow.Env {
@@ -302,6 +322,7 @@ func (e *Executor) Run(ctx context.Context, opts Options) (*Result, error) {
 		nodeProvisioner = jsaction.NewRuntimeManager(opts.RuntimeCacheDir, e.logger)
 	}
 	jsRunner := jsaction.NewExecutor(gClient)
+	compRunner := composite.NewExecutor(gClient, actResolver, nodeProvisioner)
 
 	// Upload JavaScript actions and ensure Node.js runtimes inside the guest.
 	for i := range opts.Job.Steps {
@@ -461,8 +482,31 @@ func (e *Executor) Run(ctx context.Context, opts Options) (*Result, error) {
 			if pa.resolved.Ref.Kind == resolver.KindDocker {
 				runErr = fmt.Errorf("Docker action %q is not yet supported (scheduled for Milestone 5)", pa.resolved.Ref.Raw)
 				sRes = &stepexec.Result{Status: stepexec.StatusFailure, Outcome: stepexec.StatusFailure, Conclusion: stepexec.StatusFailure, Err: runErr}
-			} else if !pa.resolved.Metadata.IsJavaScript() {
-				runErr = fmt.Errorf("action type %q for %q is not yet supported (composite actions scheduled for Milestone 4)", pa.resolved.Metadata.Runs.Using, pa.resolved.Ref.Raw)
+			} else if pa.resolved.Metadata != nil && pa.resolved.Metadata.IsComposite() {
+				withMap, wErr := interpolateMap(st.With, evalCtx)
+				if wErr != nil {
+					runErr = fmt.Errorf("interpolating inputs for %q: %w", stepName, wErr)
+					sRes = &stepexec.Result{Status: stepexec.StatusFailure, Outcome: stepexec.StatusFailure, Conclusion: stepexec.StatusFailure, Err: runErr}
+				} else {
+					sRes, runErr = compRunner.Run(ctx, composite.RunOptions{
+						ExecutionID:     fmt.Sprintf("%s-step-%d", vm.ID(), i+1),
+						ActionID:        pa.actionID,
+						Action:          pa.resolved,
+						HostWorkDir:     opts.WorkDir,
+						WorkspaceDir:    guestWorkspace,
+						ParentEnv:       stepEnv,
+						ParentEvalCtx:   evalCtx,
+						PathPrepend:     pathPrepend,
+						With:            withMap,
+						Masker:          masker,
+						Verbose:         opts.Verbose,
+						ContinueOnError: st.ContinueOnError,
+						Stdout:          out,
+						Stderr:          out,
+					})
+				}
+			} else if pa.resolved.Metadata == nil || !pa.resolved.Metadata.IsJavaScript() {
+				runErr = fmt.Errorf("unsupported action type for %q", pa.resolved.Ref.Raw)
 				sRes = &stepexec.Result{Status: stepexec.StatusFailure, Outcome: stepexec.StatusFailure, Conclusion: stepexec.StatusFailure, Err: runErr}
 			} else {
 				withMap, wErr := interpolateMap(st.With, evalCtx)

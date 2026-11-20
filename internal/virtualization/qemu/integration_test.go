@@ -8,15 +8,19 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/LucasAVAsco/actqemu/internal/config"
+	exprctx "github.com/LucasAVAsco/actqemu/internal/expression/context"
 	"github.com/LucasAVAsco/actqemu/internal/logging"
 	jobexec "github.com/LucasAVAsco/actqemu/internal/runner/job"
 	stepexec "github.com/LucasAVAsco/actqemu/internal/runner/step"
 	"github.com/LucasAVAsco/actqemu/internal/virtualization/qemu"
 	"github.com/LucasAVAsco/actqemu/internal/workflow/parser"
+	"github.com/LucasAVAsco/actqemu/internal/workflow/planner"
+	"github.com/LucasAVAsco/actqemu/internal/workflow/scheduler"
 )
 
 func setupIntegrationBackend(t *testing.T, ctx context.Context) (string, string, string, *qemu.Backend) {
@@ -235,5 +239,96 @@ func TestMilestone3EndToEndKVM(t *testing.T) {
 	postIdx := strings.Index(outStr, "POST_HOOK_RUNNING")
 	if !(preIdx < mainIdx && mainIdx < shellIdx && shellIdx < postIdx) {
 		t.Errorf("invalid lifecycle order: pre=%d main=%d shell=%d post=%d", preIdx, mainIdx, shellIdx, postIdx)
+	}
+}
+
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (s *syncBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.buf.Write(p)
+}
+
+func (s *syncBuffer) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.buf.String()
+}
+
+func TestMilestone4EndToEndKVM(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+
+	cfg, err := config.Default()
+	if err != nil {
+		t.Fatalf("config.Default: %v", err)
+	}
+	repoRoot, agentBin, _, backend := setupIntegrationBackend(t, ctx)
+
+	wfPath := filepath.Join(repoRoot, "testdata", "workflows", "milestone4.yml")
+	wf, err := parser.ParseFile(wfPath)
+	if err != nil {
+		t.Fatalf("parsing milestone4 workflow: %v", err)
+	}
+
+	plan, err := planner.BuildPlan(wf, "")
+	if err != nil {
+		t.Fatalf("BuildPlan: %v", err)
+	}
+
+	var output syncBuffer
+	executor := jobexec.NewExecutor(backend, nil, logging.New(os.Stderr, true))
+
+	summary, err := scheduler.Run(ctx, plan, func(runCtx context.Context, pj *planner.PlannedJob, needs map[string]*exprctx.NeedContext) (*jobexec.Result, error) {
+		return executor.Run(runCtx, jobexec.Options{
+			Workflow:        wf,
+			Job:             pj.Job,
+			InstanceName:    pj.InstanceID,
+			Matrix:          pj.Matrix,
+			Needs:           needs,
+			WorkDir:         repoRoot,
+			EventName:       "push",
+			CPUs:            2,
+			MemoryMB:        1536,
+			RetainVM:        false,
+			GuestAgentPath:  agentBin,
+			ActionCacheDir:  cfg.ActionCacheDir,
+			RuntimeCacheDir: cfg.RuntimeCacheDir,
+			BootTimeout:     3 * time.Minute,
+			Output:          &output,
+		})
+	}, scheduler.Options{
+		MaxConcurrent: 2,
+		BaseContext:   exprctx.New(),
+	})
+
+	outStr := output.String()
+	t.Logf("Workflow output:\n%s", outStr)
+	if err != nil {
+		t.Fatalf("scheduler.Run failed: %v", err)
+	}
+	if summary.Results["skipped_job"].Status != stepexec.StatusSkipped {
+		t.Errorf("skipped_job status = %s, want skipped", summary.Results["skipped_job"].Status)
+	}
+
+	for _, expected := range []string{
+		"COMPOSITE_TAG=build-alpha",
+		"COMPOSITE_TAG=build-beta",
+		"INNER_ENV=build-alpha",
+		"INNER_ENV=build-beta",
+		"MATRIX_DONE variant=alpha env=build-alpha out=build-alpha",
+		"MATRIX_DONE variant=beta env=build-beta out=build-beta",
+		"VERIFY_OK needs_result=success tag=build-",
+	} {
+		if !strings.Contains(outStr, expected) {
+			t.Errorf("expected output to contain %q", expected)
+		}
+	}
+	if strings.Contains(outStr, "MUST_NOT_RUN") {
+		t.Errorf("skipped_job output appeared")
 	}
 }

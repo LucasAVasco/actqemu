@@ -1,0 +1,28 @@
+name: Local Composite Test Action
+description: Tests composite inputs, defaults, inner steps, GITHUB_ENV, and outputs
+inputs:
+  variant:
+    description: Build variant
+    required: true
+  prefix:
+    description: Tag prefix
+    default: "build"
+outputs:
+  tag:
+    description: Computed build tag
+    value: ${{ steps.compute.outputs.tag }}
+runs:
+  using: composite
+  steps:
+    - id: compute
+      name: Compute tag
+      shell: bash
+      run: |
+        TAG="${{ inputs.prefix }}-${{ inputs.variant }}"
+        echo "COMPOSITE_TAG=$TAG"
+        echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+        echo "COMPOSITE_ENV=$TAG" >> "$GITHUB_ENV"
+
+    - name: Verify inner step env
+      shell: bash
+      run: echo "INNER_ENV=$COMPOSITE_ENV"

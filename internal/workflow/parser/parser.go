@@ -65,6 +65,12 @@ func ParseBytes(data []byte, sourcePath string) (*model.Workflow, error) {
 				return nil, fmt.Errorf("invalid workflow 'defaults': %w", err)
 			}
 			wf.Defaults = defs
+		case "concurrency":
+			conc, err := parseConcurrency(val)
+			if err != nil {
+				return nil, fmt.Errorf("invalid workflow 'concurrency': %w", err)
+			}
+			wf.Concurrency = conc
 		case "jobs":
 			if val.Kind != yaml.MappingNode {
 				return nil, fmt.Errorf("'jobs' must be a mapping")
@@ -142,6 +148,18 @@ func parseJob(id string, node *yaml.Node) (*model.Job, error) {
 				return nil, fmt.Errorf("invalid job 'outputs': %w", err)
 			}
 			job.Outputs = outputs
+		case "strategy":
+			strat, err := parseStrategy(val)
+			if err != nil {
+				return nil, fmt.Errorf("invalid 'strategy': %w", err)
+			}
+			job.Strategy = strat
+		case "concurrency":
+			conc, err := parseConcurrency(val)
+			if err != nil {
+				return nil, fmt.Errorf("invalid job 'concurrency': %w", err)
+			}
+			job.Concurrency = conc
 		case "continue-on-error":
 			var coe bool
 			if err := val.Decode(&coe); err != nil {
@@ -173,6 +191,96 @@ func parseJob(id string, node *yaml.Node) (*model.Job, error) {
 	}
 
 	return job, nil
+}
+
+func parseStrategy(node *yaml.Node) (*model.Strategy, error) {
+	if node.Kind != yaml.MappingNode {
+		return nil, fmt.Errorf("expected mapping")
+	}
+	strat := &model.Strategy{}
+	for i := 0; i+1 < len(node.Content); i += 2 {
+		key := node.Content[i].Value
+		val := node.Content[i+1]
+		switch key {
+		case "fail-fast":
+			var ff bool
+			if err := val.Decode(&ff); err != nil {
+				return nil, fmt.Errorf("invalid fail-fast: %w", err)
+			}
+			strat.FailFast = &ff
+		case "max-parallel":
+			var mp int
+			if err := val.Decode(&mp); err != nil {
+				return nil, fmt.Errorf("invalid max-parallel: %w", err)
+			}
+			strat.MaxParallel = mp
+		case "matrix":
+			m, err := parseMatrix(val)
+			if err != nil {
+				return nil, fmt.Errorf("invalid matrix: %w", err)
+			}
+			strat.Matrix = m
+		}
+	}
+	return strat, nil
+}
+
+func parseMatrix(node *yaml.Node) (*model.Matrix, error) {
+	if node.Kind != yaml.MappingNode {
+		return nil, fmt.Errorf("expected mapping")
+	}
+	m := &model.Matrix{
+		Dimensions: make(map[string][]any),
+	}
+	for i := 0; i+1 < len(node.Content); i += 2 {
+		key := node.Content[i].Value
+		val := node.Content[i+1]
+		switch key {
+		case "include":
+			var inc []map[string]any
+			if err := val.Decode(&inc); err != nil {
+				return nil, fmt.Errorf("invalid matrix.include: %w", err)
+			}
+			m.Include = inc
+		case "exclude":
+			var exc []map[string]any
+			if err := val.Decode(&exc); err != nil {
+				return nil, fmt.Errorf("invalid matrix.exclude: %w", err)
+			}
+			m.Exclude = exc
+		default:
+			var vals []any
+			if err := val.Decode(&vals); err != nil {
+				return nil, fmt.Errorf("invalid matrix dimension %q: %w", key, err)
+			}
+			m.Dimensions[key] = vals
+		}
+	}
+	return m, nil
+}
+
+func parseConcurrency(node *yaml.Node) (*model.Concurrency, error) {
+	switch node.Kind {
+	case yaml.ScalarNode:
+		return &model.Concurrency{Group: node.Value}, nil
+	case yaml.MappingNode:
+		c := &model.Concurrency{}
+		for i := 0; i+1 < len(node.Content); i += 2 {
+			switch node.Content[i].Value {
+			case "group":
+				c.Group = node.Content[i+1].Value
+			case "cancel-in-progress":
+				var cip bool
+				if err := node.Content[i+1].Decode(&cip); err != nil {
+					return nil, fmt.Errorf("invalid cancel-in-progress: %w", err)
+				}
+				c.CancelInProgress = cip
+			}
+		}
+		return c, nil
+	default:
+		return nil, fmt.Errorf("expected string or mapping")
+	}
 }
 
 func parseStep(node *yaml.Node) (*model.Step, error) {
