@@ -1,0 +1,28 @@
+# Configuration Reference
+
+## XDG Cache & State Directories
+
+`actqemu` follows the XDG Base Directory Specification:
+
+| Purpose | Default Path |
+| :--- | :--- |
+| Base cloud images (`ubuntu-24.04`, `ubuntu-22.04`) | `~/.cache/actqemu/images` |
+| Cached remote GitHub Actions | `~/.cache/actqemu/actions` |
+| Cached Node.js runtimes (`node20`, `node24`) | `~/.cache/actqemu/runtimes` |
+| Persistent `actions/cache` store | `~/.cache/actqemu/cache` |
+| Per-job QCOW2 overlays, seed ISOs, VM state | `~/.local/share/actqemu/vms` |
+| Per-run `actions/upload-artifact` storage | `~/.local/share/actqemu/artifacts` |
+
+Override the data directory with `XDG_DATA_HOME` and cache directory with `XDG_CACHE_HOME`.
+
+## Environment Variables
+
+- `ACTQEMU_GUEST_AGENT`: Explicit path to the static `actqemu-guest-agent` binary.
+- `GITHUB_TOKEN`: Optional personal access token sent when downloading remote actions from GitHub (helps avoid unauthenticated API rate limits).
+
+## Built-in Runner Image Registry
+
+| Runner Label | Base Image |
+| :--- | :--- |
+| `ubuntu-24.04`, `ubuntu-latest` | Ubuntu 24.04 LTS (Noble) Cloud Image (`amd64`), SHA256-verified |
+| `ubuntu-22.04` | Ubuntu 22.04 LTS (Jammy) Cloud Image (`amd64`), SHA256-verified |

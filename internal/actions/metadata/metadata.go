@@ -169,6 +169,11 @@ func (a *Action) IsComposite() bool {
 	return strings.EqualFold(strings.TrimSpace(a.Runs.Using), "composite")
 }
 
+// IsDocker reports whether this action runs inside a container.
+func (a *Action) IsDocker() bool {
+	return strings.EqualFold(strings.TrimSpace(a.Runs.Using), "docker")
+}
+
 // NodeMajorVersion returns the target Node.js major version (20 or 24) for JS actions.
 func (a *Action) NodeMajorVersion() int {
 	switch strings.ToLower(strings.TrimSpace(a.Runs.Using)) {

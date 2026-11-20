@@ -93,11 +93,14 @@ func TestSchedulerFailFastCancelsSiblings(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	started := make(chan struct{})
 	var siblingCancelled atomic.Bool
 	summary, err := Run(context.Background(), plan, func(ctx context.Context, pj *planner.PlannedJob, _ map[string]*exprctx.NeedContext) (*jobexec.Result, error) {
 		if pj.Matrix["n"] == 1 {
+			<-started
 			return &jobexec.Result{JobID: pj.JobID, Status: stepexec.StatusFailure}, errors.New("boom")
 		}
+		close(started)
 		select {
 		case <-ctx.Done():
 			siblingCancelled.Store(true)
@@ -110,7 +113,7 @@ func TestSchedulerFailFastCancelsSiblings(t *testing.T) {
 	if err == nil || !summary.Failed {
 		t.Fatal("expected scheduler to report failure")
 	}
-	if !siblingCancelled.Load() {
-		t.Error("expected fail-fast to cancel sibling matrix job")
+	if !siblingCancelled.Load() || summary.Results["m (n=2)"].Status != stepexec.StatusCancelled {
+		t.Errorf("expected fail-fast to cancel sibling matrix job; cancelled=%v status=%s", siblingCancelled.Load(), summary.Results["m (n=2)"].Status)
 	}
 }

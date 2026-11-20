@@ -30,6 +30,8 @@ type Config struct {
 	ImageCacheDir   string
 	ActionCacheDir  string
 	RuntimeCacheDir string
+	CacheDir        string
+	ArtifactDir     string
 	VMStateDir      string
 	GuestAgentPath  string
 	IncludeGitDir   bool
@@ -72,6 +74,8 @@ func Default() (*Config, error) {
 		ImageCacheDir:   filepath.Join(cacheBase, "actqemu", "images"),
 		ActionCacheDir:  filepath.Join(cacheBase, "actqemu", "actions"),
 		RuntimeCacheDir: filepath.Join(cacheBase, "actqemu", "runtimes"),
+		CacheDir:        filepath.Join(cacheBase, "actqemu", "cache"),
+		ArtifactDir:     filepath.Join(dataBase, "actqemu", "artifacts"),
 		VMStateDir:      filepath.Join(dataBase, "actqemu", "vms"),
 		IncludeGitDir:   false,
 	}, nil

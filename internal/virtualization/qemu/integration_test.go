@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/LucasAVAsco/actqemu/internal/artifacts"
+	"github.com/LucasAVAsco/actqemu/internal/cache"
 	"github.com/LucasAVAsco/actqemu/internal/config"
 	exprctx "github.com/LucasAVAsco/actqemu/internal/expression/context"
 	"github.com/LucasAVAsco/actqemu/internal/logging"
@@ -330,5 +332,77 @@ func TestMilestone4EndToEndKVM(t *testing.T) {
 	}
 	if strings.Contains(outStr, "MUST_NOT_RUN") {
 		t.Errorf("skipped_job output appeared")
+	}
+}
+
+func TestMilestone5EndToEndKVM(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+
+	cfg, err := config.Default()
+	if err != nil {
+		t.Fatalf("config.Default: %v", err)
+	}
+	repoRoot, agentBin, _, backend := setupIntegrationBackend(t, ctx)
+
+	wfPath := filepath.Join(repoRoot, "testdata", "workflows", "milestone5.yml")
+	wf, err := parser.ParseFile(wfPath)
+	if err != nil {
+		t.Fatalf("parsing milestone5 workflow: %v", err)
+	}
+
+	plan, err := planner.BuildPlan(wf, "")
+	if err != nil {
+		t.Fatalf("BuildPlan: %v", err)
+	}
+
+	artStore := artifacts.NewStore(t.TempDir())
+	cacheStore := cache.NewStore(t.TempDir())
+	wsDir := t.TempDir()
+
+	var output syncBuffer
+	executor := jobexec.NewExecutor(backend, nil, logging.New(os.Stderr, true))
+
+	_, err = scheduler.Run(ctx, plan, func(runCtx context.Context, pj *planner.PlannedJob, needs map[string]*exprctx.NeedContext) (*jobexec.Result, error) {
+		return executor.Run(runCtx, jobexec.Options{
+			Workflow:        wf,
+			Job:             pj.Job,
+			InstanceName:    pj.InstanceID,
+			Matrix:          pj.Matrix,
+			Needs:           needs,
+			WorkDir:         wsDir,
+			EventName:       "push",
+			CPUs:            2,
+			MemoryMB:        1536,
+			RetainVM:        false,
+			GuestAgentPath:  agentBin,
+			ActionCacheDir:  cfg.ActionCacheDir,
+			RuntimeCacheDir: cfg.RuntimeCacheDir,
+			ArtifactStore:   artStore,
+			CacheStore:      cacheStore,
+			BootTimeout:     3 * time.Minute,
+			Output:          &output,
+		})
+	}, scheduler.Options{
+		MaxConcurrent: 2,
+		BaseContext:   exprctx.New(),
+	})
+
+	outStr := output.String()
+	t.Logf("Workflow output:\n%s", outStr)
+	if err != nil {
+		t.Fatalf("scheduler.Run failed: %v", err)
+	}
+
+	for _, expected := range []string{
+		"PRODUCE_CACHE_HIT=false",
+		"CONSUME_CACHE_HIT=true",
+		"CACHED_CONTENT=cached-payload-ok",
+		"ART1=artifact-one",
+		"ART2=artifact-two",
+	} {
+		if !strings.Contains(outStr, expected) {
+			t.Errorf("expected output to contain %q", expected)
+		}
 	}
 }

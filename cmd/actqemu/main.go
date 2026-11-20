@@ -12,9 +12,12 @@ import (
 	"sync"
 	"syscall"
 	"text/tabwriter"
+	"time"
 
 	"github.com/spf13/cobra"
 
+	"github.com/LucasAVAsco/actqemu/internal/artifacts"
+	"github.com/LucasAVAsco/actqemu/internal/cache"
 	"github.com/LucasAVAsco/actqemu/internal/config"
 	"github.com/LucasAVAsco/actqemu/internal/events"
 	exprctx "github.com/LucasAVAsco/actqemu/internal/expression/context"
@@ -168,6 +171,50 @@ func execute() error {
 	vmCmd.AddCommand(vmListCmd, vmPruneCmd)
 	rootCmd.AddCommand(vmCmd)
 
+	cacheCmd := &cobra.Command{
+		Use:   "cache",
+		Short: "Inspect and manage local workflow caches",
+	}
+
+	cacheListCmd := &cobra.Command{
+		Use:   "list",
+		Short: "List cached entries",
+		RunE: func(_ *cobra.Command, _ []string) error {
+			store := cache.NewStore(cfg.CacheDir)
+			entries, err := store.List()
+			if err != nil {
+				return err
+			}
+			if len(entries) == 0 {
+				fmt.Println("No cache entries found.")
+				return nil
+			}
+			tw := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
+			fmt.Fprintln(tw, "KEY\tSIZE\tCREATED")
+			for _, e := range entries {
+				fmt.Fprintf(tw, "%s\t%d\t%s\n", e.Key, e.Size, e.CreatedAt.Format(time.RFC3339))
+			}
+			return tw.Flush()
+		},
+	}
+
+	cachePruneCmd := &cobra.Command{
+		Use:   "prune",
+		Short: "Remove all local cache entries",
+		RunE: func(_ *cobra.Command, _ []string) error {
+			store := cache.NewStore(cfg.CacheDir)
+			n, err := store.Prune()
+			if err != nil {
+				return err
+			}
+			fmt.Printf("Removed %d cache entry(ies).\n", n)
+			return nil
+		},
+	}
+
+	cacheCmd.AddCommand(cacheListCmd, cachePruneCmd)
+	rootCmd.AddCommand(cacheCmd)
+
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
@@ -237,6 +284,9 @@ func runWorkflows(ctx context.Context, cfg *config.Config) error {
 		})
 
 		ranAny = true
+		runArtStore := artifacts.NewStore(filepath.Join(cfg.ArtifactDir, fmt.Sprintf("run-%d", time.Now().UnixNano())))
+		localCacheStore := cache.NewStore(cfg.CacheDir)
+
 		_, err = scheduler.Run(ctx, plan, func(runCtx context.Context, pj *planner.PlannedJob, needs map[string]*exprctx.NeedContext) (*jobexec.Result, error) {
 			return executor.Run(runCtx, jobexec.Options{
 				Workflow:        wf,
@@ -256,6 +306,8 @@ func runWorkflows(ctx context.Context, cfg *config.Config) error {
 				GuestAgentPath:  cfg.GuestAgentPath,
 				ActionCacheDir:  cfg.ActionCacheDir,
 				RuntimeCacheDir: cfg.RuntimeCacheDir,
+				ArtifactStore:   runArtStore,
+				CacheStore:      localCacheStore,
 				BootTimeout:     cfg.BootTimeout,
 				IncludeGitDir:   cfg.IncludeGitDir,
 				Output:          outWriter,

@@ -10,8 +10,11 @@ import (
 	"time"
 
 	"github.com/LucasAVAsco/actqemu/internal/actions/composite"
+	dockeraction "github.com/LucasAVAsco/actqemu/internal/actions/docker"
 	jsaction "github.com/LucasAVAsco/actqemu/internal/actions/javascript"
 	"github.com/LucasAVAsco/actqemu/internal/actions/resolver"
+	"github.com/LucasAVAsco/actqemu/internal/artifacts"
+	"github.com/LucasAVAsco/actqemu/internal/cache"
 	"github.com/LucasAVAsco/actqemu/internal/events"
 	exprctx "github.com/LucasAVAsco/actqemu/internal/expression/context"
 	"github.com/LucasAVAsco/actqemu/internal/expression/evaluator"
@@ -49,6 +52,8 @@ type Options struct {
 	RuntimeCacheDir string
 	ActionResolver  *resolver.Resolver
 	NodeRuntime     jsaction.RuntimeProvisioner
+	ArtifactStore   *artifacts.Store
+	CacheStore      *cache.Store
 	BootTimeout     time.Duration
 	IncludeGitDir   bool
 	Output          io.Writer
@@ -140,8 +145,13 @@ func (e *Executor) Run(ctx context.Context, opts Options) (*Result, error) {
 		actResolver = resolver.New(opts.ActionCacheDir, e.logger)
 	}
 	resolvedActions := make(map[int]*preparedAction)
+	builtinActions := make(map[int]builtinKind)
 	for i, st := range opts.Job.Steps {
 		if st.Uses == "" {
+			continue
+		}
+		if bk := detectBuiltinAction(st.Uses); bk != builtinNone {
+			builtinActions[i] = bk
 			continue
 		}
 		ra, err := actResolver.Resolve(ctx, opts.WorkDir, st.Uses)
@@ -323,6 +333,7 @@ func (e *Executor) Run(ctx context.Context, opts Options) (*Result, error) {
 	}
 	jsRunner := jsaction.NewExecutor(gClient)
 	compRunner := composite.NewExecutor(gClient, actResolver, nodeProvisioner)
+	dockerRunner := dockeraction.NewExecutor(gClient)
 
 	// Upload JavaScript actions and ensure Node.js runtimes inside the guest.
 	for i := range opts.Job.Steps {
@@ -350,6 +361,7 @@ func (e *Executor) Run(ctx context.Context, opts Options) (*Result, error) {
 		pathPrepend     []string
 		firstFailureErr error
 		postStack       []*preparedAction
+		postCacheSaves  []*pendingCacheSave
 	)
 
 	// PRE PHASE: run pre hooks of JavaScript actions in forward order.
@@ -478,10 +490,42 @@ func (e *Executor) Run(ctx context.Context, opts Options) (*Result, error) {
 			runErr error
 		)
 
-		if pa, isAction := resolvedActions[i]; isAction {
-			if pa.resolved.Ref.Kind == resolver.KindDocker {
-				runErr = fmt.Errorf("Docker action %q is not yet supported (scheduled for Milestone 5)", pa.resolved.Ref.Raw)
+		if bk, isBuiltin := builtinActions[i]; isBuiltin {
+			withMap, wErr := interpolateMap(st.With, evalCtx)
+			if wErr != nil {
+				runErr = fmt.Errorf("interpolating inputs for %q: %w", stepName, wErr)
 				sRes = &stepexec.Result{Status: stepexec.StatusFailure, Outcome: stepexec.StatusFailure, Conclusion: stepexec.StatusFailure, Err: runErr}
+			} else {
+				var pSave *pendingCacheSave
+				sRes, pSave, runErr = runBuiltinAction(ctx, bk, gClient, opts.ArtifactStore, opts.CacheStore, guestWorkspace, withMap, out)
+				if pSave != nil {
+					postCacheSaves = append(postCacheSaves, pSave)
+				}
+			}
+		} else if pa, isAction := resolvedActions[i]; isAction {
+			if pa.resolved.Ref.Kind == resolver.KindDocker || (pa.resolved.Metadata != nil && pa.resolved.Metadata.IsDocker()) {
+				withMap, wErr := interpolateMap(st.With, evalCtx)
+				if wErr != nil {
+					runErr = fmt.Errorf("interpolating inputs for %q: %w", stepName, wErr)
+					sRes = &stepexec.Result{Status: stepexec.StatusFailure, Outcome: stepexec.StatusFailure, Conclusion: stepexec.StatusFailure, Err: runErr}
+				} else {
+					var timeout time.Duration
+					if st.TimeoutMinutes > 0 {
+						timeout = time.Duration(st.TimeoutMinutes) * time.Minute
+					}
+					sRes, runErr = dockerRunner.Run(ctx, dockeraction.RunOptions{
+						ExecutionID:     fmt.Sprintf("%s-step-%d", vm.ID(), i+1),
+						ActionID:        pa.actionID,
+						Action:          pa.resolved,
+						WorkspaceDir:    guestWorkspace,
+						Env:             stepEnv,
+						With:            withMap,
+						ContinueOnError: st.ContinueOnError,
+						Timeout:         timeout,
+						Stdout:          stdoutWriter,
+						Stderr:          stderrWriter,
+					})
+				}
 			} else if pa.resolved.Metadata != nil && pa.resolved.Metadata.IsComposite() {
 				withMap, wErr := interpolateMap(st.With, evalCtx)
 				if wErr != nil {
@@ -665,6 +709,18 @@ func (e *Executor) Run(ctx context.Context, opts Options) (*Result, error) {
 			if firstFailureErr == nil {
 				firstFailureErr = fmt.Errorf("post %q failed: %w", pa.step.DisplayName(pa.stepIndex), pErr)
 			}
+		}
+	}
+
+	// Post-job cache saves for actions/cache misses (only when job succeeded).
+	if firstFailureErr == nil && opts.CacheStore != nil {
+		for _, cs := range postCacheSaves {
+			entry, cErr := opts.CacheStore.Save(ctx, gClient, guestWorkspace, cs.key, cs.paths)
+			if cErr != nil {
+				e.logger.Warn("post-job cache save failed", "key", cs.key, "error", cErr)
+				continue
+			}
+			fmt.Fprintf(out, "\n[local cache] post-saved key=%q (%d bytes)\n", entry.Key, entry.Size)
 		}
 	}
 

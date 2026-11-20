@@ -1,0 +1,52 @@
+name: Milestone 5 Artifacts & Caching Test
+
+on: push
+
+jobs:
+  produce:
+    runs-on: ubuntu-24.04
+    steps:
+      - id: cache
+        name: Restore or prime cache
+        uses: actions/cache@v4
+        with:
+          path: .local-build-cache
+          key: m5-cache-key-v1
+
+      - name: Build artifacts and populate cache
+        run: |
+          echo "PRODUCE_CACHE_HIT=${{ steps.cache.outputs.cache-hit }}"
+          mkdir -p .local-build-cache dist
+          echo "cached-payload-ok" > .local-build-cache/data.txt
+          echo "artifact-one" > dist/app.txt
+          echo "artifact-two" > dist/notes.txt
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-dist
+          path: dist/*.txt
+
+  consume:
+    runs-on: ubuntu-24.04
+    needs: produce
+    steps:
+      - id: cache2
+        name: Restore cache from upstream job
+        uses: actions/cache@v4
+        with:
+          path: .local-build-cache
+          key: m5-cache-key-v1
+
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: build-dist
+          path: downloaded
+
+      - name: Verify downloaded artifacts and restored cache
+        run: |
+          echo "CONSUME_CACHE_HIT=${{ steps.cache2.outputs.cache-hit }}"
+          echo "CACHED_CONTENT=$(cat .local-build-cache/data.txt)"
+          echo "ART1=$(cat downloaded/dist/app.txt)"
+          echo "ART2=$(cat downloaded/dist/notes.txt)"
