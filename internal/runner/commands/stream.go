@@ -11,13 +11,17 @@ import (
 // workflow commands, updates the Masker on ::add-mask::, and masks secrets before
 // writing to the underlying host writer.
 type StreamWriter struct {
-	mu       sync.Mutex
-	out      io.Writer
-	masker   *Masker
-	verbose  bool
-	parseCmd bool
-	buf      bytes.Buffer
-	Commands []*Command
+	mu           sync.Mutex
+	out          io.Writer
+	masker       *Masker
+	verbose      bool
+	parseCmd     bool
+	buf          bytes.Buffer
+	Commands     []*Command
+	StateUpdates map[string]string
+	Outputs      map[string]string
+	EnvUpdates   map[string]string
+	PathPrepend  []string
 }
 
 // NewStreamWriter creates a StreamWriter. Set parseCommands=true for stdout and false for stderr.
@@ -29,10 +33,13 @@ func NewStreamWriter(out io.Writer, masker *Masker, parseCommands, verbose bool)
 		masker = NewMasker()
 	}
 	return &StreamWriter{
-		out:      out,
-		masker:   masker,
-		parseCmd: parseCommands,
-		verbose:  verbose,
+		out:          out,
+		masker:       masker,
+		parseCmd:     parseCommands,
+		verbose:      verbose,
+		StateUpdates: make(map[string]string),
+		Outputs:      make(map[string]string),
+		EnvUpdates:   make(map[string]string),
 	}
 }
 
@@ -115,6 +122,26 @@ func (w *StreamWriter) emitCommand(cmd *Command) error {
 	case "endgroup":
 		return nil
 	case "add-matcher", "remove-matcher":
+		return nil
+	case "save-state":
+		if name := cmd.Properties["name"]; name != "" {
+			w.StateUpdates[name] = cmd.Message
+		}
+		return nil
+	case "set-output":
+		if name := cmd.Properties["name"]; name != "" {
+			w.Outputs[name] = cmd.Message
+		}
+		return nil
+	case "set-env":
+		if name := cmd.Properties["name"]; name != "" {
+			w.EnvUpdates[name] = cmd.Message
+		}
+		return nil
+	case "add-path":
+		if cmd.Message != "" {
+			w.PathPrepend = append(w.PathPrepend, cmd.Message)
+		}
 		return nil
 	default:
 		return nil

@@ -40,3 +40,10 @@ actqemu vm prune  # Stop and remove all retained or orphaned VMs
 actqemu cache list   # List persistent local cache entries
 actqemu cache prune  # Delete all local cache entries
 ```
+
+### Runner Image Management
+```bash
+actqemu image list                     # List cached stock and prepared runner images
+actqemu image prepare ubuntu-22.04     # Pre-bake runner image with Docker, Node.js/corepack, git, make, build-essential
+actqemu image remove ubuntu-22.04      # Remove prepared image and revert to stock cloud image
+```

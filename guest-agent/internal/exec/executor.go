@@ -250,7 +250,17 @@ func mergeEnv(base []string, overrides map[string]string) []string {
 		}
 	}
 	for k, v := range overrides {
+		if k == "ACTQEMU_PATH_PREPEND" {
+			continue
+		}
 		merged[k] = v
+	}
+	if prepend := overrides["ACTQEMU_PATH_PREPEND"]; prepend != "" {
+		if existing := merged["PATH"]; existing != "" {
+			merged["PATH"] = prepend + ":" + existing
+		} else {
+			merged["PATH"] = prepend
+		}
 	}
 
 	keys := make([]string, 0, len(merged))

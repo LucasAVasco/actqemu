@@ -1,8 +1,15 @@
-.PHONY: all proto build-agent build test test-unit test-coverage test-integration lint clean
+.PHONY: all proto build-agent build install uninstall test test-unit test-coverage test-integration lint clean
+
+VERSION ?= $(shell git describe --tags --match "v[0-9]*.[0-9]*.[0-9]*" --dirty 2>/dev/null || echo "v0.0.0-dev")
+PREFIX ?= $(HOME)/.local
+INSTALL_DIR := $(PREFIX)/bin
 
 BIN_DIR := bin
 AGENT_BIN := $(BIN_DIR)/actqemu-guest-agent
 HOST_BIN := $(BIN_DIR)/actqemu
+
+HOST_LDFLAGS := -s -w -X main.version=$(VERSION)
+AGENT_LDFLAGS := -s -w -X github.com/LucasAVAsco/actqemu/guest-agent/internal/server.AgentVersion=$(VERSION)
 
 all: build
 
@@ -14,11 +21,21 @@ proto:
 
 build-agent:
 	@mkdir -p $(BIN_DIR)
-	cd guest-agent && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o ../$(AGENT_BIN) ./cmd/actqemu-guest-agent
+	cd guest-agent && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="$(AGENT_LDFLAGS)" -o ../$(AGENT_BIN) ./cmd/actqemu-guest-agent
 
 build: build-agent
 	@mkdir -p $(BIN_DIR)
-	go build -trimpath -o $(HOST_BIN) ./cmd/actqemu
+	go build -trimpath -ldflags="$(HOST_LDFLAGS)" -o $(HOST_BIN) ./cmd/actqemu
+
+install: build
+	install -d "$(INSTALL_DIR)"
+	install -m 0755 "$(HOST_BIN)" "$(INSTALL_DIR)/actqemu"
+	install -m 0755 "$(AGENT_BIN)" "$(INSTALL_DIR)/actqemu-guest-agent"
+	@echo "Installed actqemu ($(VERSION)) and actqemu-guest-agent to $(INSTALL_DIR)"
+
+uninstall:
+	rm -f "$(INSTALL_DIR)/actqemu" "$(INSTALL_DIR)/actqemu-guest-agent"
+	@echo "Removed actqemu and actqemu-guest-agent from $(INSTALL_DIR)"
 
 test-unit:
 	go test -race ./...
@@ -42,4 +59,4 @@ lint:
 	cd guest-agent && go vet ./...
 
 clean:
-	rm -rf $(BIN_DIR)
+	rm -rf $(BIN_DIR) dist

@@ -89,3 +89,22 @@ func TestExecuteTerminate(t *testing.T) {
 		t.Fatal("timed out waiting for terminated process to exit")
 	}
 }
+
+func TestMergeEnvPathPrepend(t *testing.T) {
+	env := mergeEnv([]string{"PATH=/usr/bin:/bin", "FOO=1"}, map[string]string{
+		"ACTQEMU_PATH_PREPEND": "/opt/go/bin",
+		"BAR":                  "2",
+	})
+	foundPath := false
+	for _, entry := range env {
+		if strings.HasPrefix(entry, "ACTQEMU_PATH_PREPEND=") {
+			t.Errorf("ACTQEMU_PATH_PREPEND should be stripped from child env")
+		}
+		if entry == "PATH=/opt/go/bin:/usr/bin:/bin" {
+			foundPath = true
+		}
+	}
+	if !foundPath {
+		t.Errorf("expected prepended PATH in %v", env)
+	}
+}

@@ -38,6 +38,7 @@ type PhaseOptions struct {
 	GuestNodeBin    string
 	WorkspaceDir    string
 	Env             map[string]string
+	PathPrepend     []string
 	With            map[string]string
 	State           map[string]string
 	ContinueOnError bool
@@ -136,6 +137,9 @@ func (e *Executor) RunPhase(ctx context.Context, opts PhaseOptions) (*stepexec.R
 	env := make(map[string]string, len(opts.Env)+len(opts.With)+len(opts.State)+10)
 	for k, v := range opts.Env {
 		env[k] = v
+	}
+	if len(opts.PathPrepend) > 0 {
+		env["ACTQEMU_PATH_PREPEND"] = strings.Join(opts.PathPrepend, ":")
 	}
 	for k, v := range BuildInputEnv(opts.Action.Metadata, opts.With) {
 		env[k] = v

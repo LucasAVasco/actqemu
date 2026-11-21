@@ -50,9 +50,45 @@ func NewManager(cacheDir string, registry *Registry, logger *slog.Logger) *Manag
 	}
 }
 
-// Ensure resolves runnerLabel and ensures the verified base image exists locally,
-// returning the absolute path to the base QCOW2 image.
+// CachedImage describes a locally cached stock or prepared VM image.
+type CachedImage struct {
+	Name     string
+	Kind     string // "stock" or "prepared"
+	Path     string
+	Size     int64
+	Modified time.Time
+}
+
+// PreparedFilename returns the filename for a pre-baked runner image.
+func PreparedFilename(spec Spec) string {
+	return strings.TrimSuffix(spec.Filename, ".qcow2") + ".prepared.qcow2"
+}
+
+// PreparedPath returns the absolute path where the prepared image for runnerLabel is stored.
+func (m *Manager) PreparedPath(runnerLabel string) (string, Spec, error) {
+	spec, err := m.registry.Resolve(runnerLabel)
+	if err != nil {
+		return "", Spec{}, err
+	}
+	return filepath.Join(m.cacheDir, PreparedFilename(spec)), spec, nil
+}
+
+// Ensure resolves runnerLabel and returns the prepared image if available,
+// otherwise downloads and verifies the stock cloud image.
 func (m *Manager) Ensure(ctx context.Context, runnerLabel string) (string, Spec, error) {
+	preparedPath, spec, err := m.PreparedPath(runnerLabel)
+	if err != nil {
+		return "", Spec{}, err
+	}
+	if info, err := os.Stat(preparedPath); err == nil && info.Size() > 0 {
+		m.logger.Debug("using prepared runner image", "runner", spec.Name, "path", preparedPath)
+		return preparedPath, spec, nil
+	}
+	return m.EnsureBase(ctx, runnerLabel)
+}
+
+// EnsureBase resolves runnerLabel and ensures the verified stock cloud image exists locally.
+func (m *Manager) EnsureBase(ctx context.Context, runnerLabel string) (string, Spec, error) {
 	spec, err := m.registry.Resolve(runnerLabel)
 	if err != nil {
 		return "", Spec{}, err
@@ -181,4 +217,50 @@ func (m *Manager) downloadAtomic(ctx context.Context, url, destPath string) (str
 	}
 
 	return hex.EncodeToString(hasher.Sum(nil)), nil
+}
+
+// List returns all cached stock and prepared QCOW2 images in cacheDir.
+func (m *Manager) List() ([]CachedImage, error) {
+	entries, err := os.ReadDir(m.cacheDir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	var out []CachedImage
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".qcow2") {
+			continue
+		}
+		info, err := e.Info()
+		if err != nil {
+			continue
+		}
+		kind := "stock"
+		if strings.HasSuffix(e.Name(), ".prepared.qcow2") {
+			kind = "prepared"
+		}
+		out = append(out, CachedImage{
+			Name:     e.Name(),
+			Kind:     kind,
+			Path:     filepath.Join(m.cacheDir, e.Name()),
+			Size:     info.Size(),
+			Modified: info.ModTime(),
+		})
+	}
+	return out, nil
+}
+
+// RemovePrepared deletes the prepared image for runnerLabel if present.
+func (m *Manager) RemovePrepared(runnerLabel string) error {
+	p, _, err := m.PreparedPath(runnerLabel)
+	if err != nil {
+		return err
+	}
+	err = os.Remove(p)
+	if os.IsNotExist(err) {
+		return fmt.Errorf("no prepared image found for %q", runnerLabel)
+	}
+	return err
 }

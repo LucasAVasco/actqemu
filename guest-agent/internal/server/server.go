@@ -11,10 +11,10 @@ import (
 	guestv1 "github.com/LucasAVAsco/actqemu/proto/guest/v1"
 )
 
-const (
-	AgentVersion    = "0.1.0"
-	ProtocolVersion = "v1"
-)
+const ProtocolVersion = "v1"
+
+// AgentVersion is set at build time from the SemVer git tag via -ldflags.
+var AgentVersion = "v0.0.0-dev"
 
 // Server implements the GuestAgent gRPC service.
 type Server struct {

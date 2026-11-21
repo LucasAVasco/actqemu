@@ -338,3 +338,58 @@ func TestJobExecutorJSActionLifecycleLIFO(t *testing.T) {
 		}
 	}
 }
+
+func TestJobExecutorCheckoutAndLegacySaveState(t *testing.T) {
+	wsDir := t.TempDir()
+	actDir := filepath.Join(wsDir, "legacy-act")
+	if err := os.MkdirAll(actDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	yml := "runs:\n  using: node20\n  main: main.js\n  post: post.js\n"
+	if err := os.WriteFile(filepath.Join(actDir, "action.yml"), []byte(yml), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{"main.js", "post.js"} {
+		if err := os.WriteFile(filepath.Join(actDir, f), []byte("// "+f), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	backend := &mockBackend{}
+	client := newMockGuestClient()
+	var postSawState bool
+
+	client.onExecute = func(_ int, opts guestclient.ExecOptions, _ map[string][]byte) *guestclient.ExecResult {
+		if strings.Contains(opts.ExecutionID, "-step-") {
+			_, _ = opts.Stdout.Write([]byte("::save-state name=isPost::true\n"))
+		}
+		if strings.Contains(opts.ExecutionID, "-post-") && opts.Env["STATE_isPost"] == "true" {
+			postSawState = true
+		}
+		return &guestclient.ExecResult{PID: 1, ExitCode: 0}
+	}
+
+	exec := jobexec.NewExecutor(backend, func(_ virtualization.VMInfo) (guestclient.Client, error) {
+		return client, nil
+	}, nil)
+
+	res, err := exec.Run(context.Background(), jobexec.Options{
+		Workflow: &model.Workflow{Name: "Legacy & Checkout"},
+		Job: &model.Job{
+			ID:     "test",
+			RunsOn: []string{"ubuntu-24.04"},
+			Steps: []*model.Step{
+				{Uses: "actions/checkout@v3"},
+				{ID: "leg", Uses: "./legacy-act"},
+			},
+		},
+		WorkDir:     wsDir,
+		NodeRuntime: fakeRuntimeProvisioner{},
+	})
+	if err != nil || res.Status != stepexec.StatusSuccess {
+		t.Fatalf("Run failed: res=%+v err=%v", res, err)
+	}
+	if !postSawState {
+		t.Error("expected post hook to receive STATE_isPost=true from ::save-state command")
+	}
+}

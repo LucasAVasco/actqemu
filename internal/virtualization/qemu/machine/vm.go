@@ -181,6 +181,24 @@ func (v *VM) Start(_ context.Context) error {
 	return nil
 }
 
+// Wait blocks until the QEMU process exits or ctx is cancelled.
+func (v *VM) Wait(ctx context.Context) error {
+	v.mu.Lock()
+	waitDone := v.waitDone
+	v.mu.Unlock()
+	if waitDone == nil {
+		return nil
+	}
+	select {
+	case <-waitDone:
+		v.mu.Lock()
+		defer v.mu.Unlock()
+		return v.waitErr
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
 // Stop terminates the QEMU process gracefully (SIGTERM) with a SIGKILL fallback.
 func (v *VM) Stop(ctx context.Context) error {
 	v.mu.Lock()

@@ -21,6 +21,32 @@
 - `qemu-system-x86_64` and `qemu-img`
 - `/dev/kvm` and `/dev/vhost-vsock` accessible by your user
 
+## Installation (Non-Root User)
+
+Install `actqemu` and `actqemu-guest-agent` side-by-side into `~/.local/bin` (no `sudo` required):
+
+```bash
+# Build and install to ~/.local/bin (override with PREFIX=/custom/dir)
+make install
+
+# Verify installation (ensure ~/.local/bin is in your PATH)
+actqemu --version
+
+# Uninstall
+make uninstall
+```
+
+You can also download a prebuilt release tarball from GitHub Releases and extract both `actqemu` and `actqemu-guest-agent` into `~/.local/bin`.
+
+### Creating a Release
+
+Releases are built and published automatically by `.github/workflows/release.yml` when pushing a SemVer git tag:
+
+```bash
+git tag v0.1.0
+git push origin v0.1.0
+```
+
 ## Quick Start
 
 ```bash
@@ -36,7 +62,9 @@ make build
 # Run with secrets, variables, and custom event payload
 ./bin/actqemu -W testdata/workflows/milestone2.yml -s MY_SECRET=supersecret --var DEPLOY_TARGET=staging
 
-# Inspect & clean up retained VMs or local caches
+# Inspect & clean up retained VMs, local caches, or pre-baked runner images
+./bin/actqemu image prepare ubuntu-22.04
+./bin/actqemu image list
 ./bin/actqemu vm list
 ./bin/actqemu vm prune
 ./bin/actqemu cache list

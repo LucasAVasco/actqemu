@@ -31,6 +31,9 @@ import (
 	"github.com/LucasAVAsco/actqemu/internal/workflow/scheduler"
 )
 
+// version is set at build time from the SemVer git tag via -ldflags.
+var version = "v0.0.0-dev"
+
 func main() {
 	if err := execute(); err != nil {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
@@ -64,6 +67,7 @@ func execute() error {
 	rootCmd := &cobra.Command{
 		Use:           "actqemu [event]",
 		Short:         "Run GitHub Actions workflows locally inside QEMU/KVM virtual machines",
+		Version:       version,
 		Args:          cobra.MaximumNArgs(1),
 		SilenceUsage:  true,
 		SilenceErrors: true,
@@ -214,6 +218,87 @@ func execute() error {
 
 	cacheCmd.AddCommand(cacheListCmd, cachePruneCmd)
 	rootCmd.AddCommand(cacheCmd)
+
+	imageCmd := &cobra.Command{
+		Use:   "image",
+		Short: "Manage cached and pre-baked runner VM images",
+	}
+
+	imageListCmd := &cobra.Command{
+		Use:   "list",
+		Short: "List cached stock and prepared runner images",
+		RunE: func(_ *cobra.Command, _ []string) error {
+			logger := logging.New(os.Stderr, cfg.Verbose)
+			backend := qemu.NewBackend(cfg.ImageCacheDir, cfg.VMStateDir, logger)
+			images, err := backend.ImageManager().List()
+			if err != nil {
+				return err
+			}
+			if len(images) == 0 {
+				fmt.Println("No cached images found.")
+				return nil
+			}
+			tw := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
+			fmt.Fprintln(tw, "IMAGE\tKIND\tSIZE (MB)\tPATH")
+			for _, img := range images {
+				fmt.Fprintf(tw, "%s\t%s\t%.1f\t%s\n", img.Name, img.Kind, float64(img.Size)/(1024*1024), img.Path)
+			}
+			return tw.Flush()
+		},
+	}
+
+	var prepareForce bool
+	imagePrepareCmd := &cobra.Command{
+		Use:   "prepare <runner>",
+		Short: "Pre-bake a runner image (e.g. ubuntu-22.04, ubuntu-24.04) with Docker, Node.js, git, make, and build-essential",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if memoryStr != "" {
+				mem, err := config.ParseMemoryMB(memoryStr)
+				if err != nil {
+					return err
+				}
+				cfg.MemoryMB = mem
+			}
+			agentPath, err := resolveGuestAgentPath(cfg.GuestAgentPath)
+			if err != nil {
+				return err
+			}
+			logger := logging.New(os.Stderr, cfg.Verbose)
+			backend := qemu.NewBackend(cfg.ImageCacheDir, cfg.VMStateDir, logger)
+			_, err = backend.PrepareImage(cmd.Context(), qemu.PrepareOptions{
+				RunnerLabel:    args[0],
+				CPUs:           cfg.CPUs,
+				MemoryMB:       cfg.MemoryMB,
+				GuestAgentPath: agentPath,
+				Force:          prepareForce,
+				Output:         os.Stdout,
+			})
+			return err
+		},
+	}
+	imagePrepareCmd.Flags().BoolVar(&prepareForce, "force", false, "Rebuild the prepared image even if it already exists")
+	imagePrepareCmd.Flags().IntVar(&cfg.CPUs, "cpus", cfg.CPUs, "Number of vCPUs allocated during preparation")
+	imagePrepareCmd.Flags().StringVar(&memoryStr, "memory", "2G", "Memory allocated during preparation")
+	imagePrepareCmd.Flags().StringVar(&cfg.GuestAgentPath, "guest-agent", "", "Path to compiled actqemu-guest-agent binary")
+
+	imageRemoveCmd := &cobra.Command{
+		Use:   "remove <runner>",
+		Short: "Remove a pre-baked prepared image (reverts to stock cloud image)",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(_ *cobra.Command, args []string) error {
+			logger := logging.New(os.Stderr, cfg.Verbose)
+			backend := qemu.NewBackend(cfg.ImageCacheDir, cfg.VMStateDir, logger)
+			if err := backend.ImageManager().RemovePrepared(args[0]); err != nil {
+				return err
+			}
+			fmt.Printf("Removed prepared image for %s.\n", args[0])
+			return nil
+		},
+	}
+
+	imageCmd.AddCommand(imageListCmd, imagePrepareCmd, imageRemoveCmd)
+	rootCmd.AddCommand(imageCmd)
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()

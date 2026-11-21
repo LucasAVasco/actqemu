@@ -1,0 +1,95 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+*'
+
+permissions:
+  contents: write
+
+jobs:
+  verify:
+    name: Verify SemVer Tag & Tests
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Validate SemVer tag format
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$ ]]; then
+            echo "Invalid SemVer tag: $TAG (expected vMAJOR.MINOR.PATCH)" >&2
+            exit 1
+          fi
+          echo "Validated release tag: $TAG"
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Lint & unit tests
+        run: |
+          make lint
+          make test-unit
+
+  release:
+    name: Build & Publish GitHub Release
+    runs-on: ubuntu-24.04
+    needs: verify
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Build release archives
+        run: |
+          VERSION="${GITHUB_REF_NAME}"
+          mkdir -p dist
+
+          HOST_LDFLAGS="-s -w -X main.version=${VERSION}"
+          AGENT_LDFLAGS="-s -w -X github.com/LucasAVAsco/actqemu/guest-agent/internal/server.AgentVersion=${VERSION}"
+
+          for ARCH in amd64 arm64; do
+            STAGE="dist/actqemu_${VERSION}_linux_${ARCH}"
+            mkdir -p "${STAGE}"
+
+            CGO_ENABLED=0 GOOS=linux GOARCH="${ARCH}" \
+              go build -trimpath -ldflags="${HOST_LDFLAGS}" -o "${STAGE}/actqemu" ./cmd/actqemu
+
+            (cd guest-agent && CGO_ENABLED=0 GOOS=linux GOARCH="${ARCH}" \
+              go build -trimpath -ldflags="${AGENT_LDFLAGS}" -o "../${STAGE}/actqemu-guest-agent" ./cmd/actqemu-guest-agent)
+
+            cp README.md "${STAGE}/"
+            tar -C dist -czf "dist/actqemu_${VERSION}_linux_${ARCH}.tar.gz" "actqemu_${VERSION}_linux_${ARCH}"
+            rm -rf "${STAGE}"
+          done
+
+          (cd dist && sha256sum actqemu_*.tar.gz > SHA256SUMS.txt)
+          cat dist/SHA256SUMS.txt
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION="${GITHUB_REF_NAME}"
+          EXTRA_FLAGS=()
+          if [[ "${VERSION}" == *-* ]]; then
+            EXTRA_FLAGS+=(--prerelease)
+          fi
+          gh release create "${VERSION}" \
+            --title "actqemu ${VERSION}" \
+            --generate-notes \
+            "${EXTRA_FLAGS[@]}" \
+            dist/actqemu_*.tar.gz \
+            dist/SHA256SUMS.txt

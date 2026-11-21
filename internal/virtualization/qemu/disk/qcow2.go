@@ -35,3 +35,22 @@ func CreateOverlay(ctx context.Context, qemuImgBin, baseImagePath, overlayPath, 
 	}
 	return nil
 }
+
+// BuildConvertArgs constructs qemu-img arguments to flatten an overlay into a standalone QCOW2.
+func BuildConvertArgs(srcPath, dstPath string) []string {
+	return []string{"convert", "-O", "qcow2", srcPath, dstPath}
+}
+
+// ConvertToStandalone flattens a QCOW2 overlay into a self-contained QCOW2 base image.
+func ConvertToStandalone(ctx context.Context, qemuImgBin, srcPath, dstPath string) error {
+	if qemuImgBin == "" {
+		qemuImgBin = "qemu-img"
+	}
+	args := BuildConvertArgs(srcPath, dstPath)
+	cmd := exec.CommandContext(ctx, qemuImgBin, args...)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("qemu-img convert failed: %w: %s", err, string(out))
+	}
+	return nil
+}

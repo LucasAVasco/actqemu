@@ -413,6 +413,7 @@ func (e *Executor) Run(ctx context.Context, opts Options) (*Result, error) {
 			GuestNodeBin:    pa.guestNodeBin,
 			WorkspaceDir:    guestWorkspace,
 			Env:             stepEnv,
+			PathPrepend:     pathPrepend,
 			With:            withMap,
 			State:           pa.state,
 			ContinueOnError: st.ContinueOnError,
@@ -421,6 +422,7 @@ func (e *Executor) Run(ctx context.Context, opts Options) (*Result, error) {
 		})
 		_ = stdoutWriter.Flush()
 		_ = stderrWriter.Flush()
+		mergeStreamCommands(pRes, stdoutWriter)
 
 		applyEnvAndPath(baseEnv, evalCtx, &pathPrepend, pRes)
 		for k, v := range pRes.StateUpdates {
@@ -573,6 +575,7 @@ func (e *Executor) Run(ctx context.Context, opts Options) (*Result, error) {
 						GuestNodeBin:    pa.guestNodeBin,
 						WorkspaceDir:    guestWorkspace,
 						Env:             stepEnv,
+						PathPrepend:     pathPrepend,
 						With:            withMap,
 						State:           pa.state,
 						ContinueOnError: st.ContinueOnError,
@@ -580,6 +583,9 @@ func (e *Executor) Run(ctx context.Context, opts Options) (*Result, error) {
 						Stdout:          stdoutWriter,
 						Stderr:          stderrWriter,
 					})
+					_ = stdoutWriter.Flush()
+					_ = stderrWriter.Flush()
+					mergeStreamCommands(sRes, stdoutWriter)
 					for k, v := range sRes.StateUpdates {
 						pa.state[k] = v
 					}
@@ -643,6 +649,7 @@ func (e *Executor) Run(ctx context.Context, opts Options) (*Result, error) {
 
 		_ = stdoutWriter.Flush()
 		_ = stderrWriter.Flush()
+		mergeStreamCommands(sRes, stdoutWriter)
 
 		res.StepResults = append(res.StepResults, sRes)
 		applyEnvAndPath(baseEnv, evalCtx, &pathPrepend, sRes)
@@ -695,6 +702,7 @@ func (e *Executor) Run(ctx context.Context, opts Options) (*Result, error) {
 			GuestNodeBin:    pa.guestNodeBin,
 			WorkspaceDir:    guestWorkspace,
 			Env:             stepEnv,
+			PathPrepend:     pathPrepend,
 			With:            pa.interpolatedW,
 			State:           pa.state,
 			ContinueOnError: pa.step.ContinueOnError,
@@ -703,6 +711,7 @@ func (e *Executor) Run(ctx context.Context, opts Options) (*Result, error) {
 		})
 		_ = stdoutWriter.Flush()
 		_ = stderrWriter.Flush()
+		mergeStreamCommands(pRes, stdoutWriter)
 		applyEnvAndPath(baseEnv, evalCtx, &pathPrepend, pRes)
 		if pErr != nil {
 			fmt.Fprintf(out, "\n[FAILED] Post %q: %v\n", masker.Mask(pa.step.DisplayName(pa.stepIndex)), pErr)
@@ -783,6 +792,33 @@ func applyEnvAndPath(baseEnv map[string]string, evalCtx *exprctx.EvalContext, pa
 	}
 	if len(sRes.PathPrepend) > 0 {
 		*pathPrepend = append(sRes.PathPrepend, *pathPrepend...)
+	}
+}
+
+func mergeStreamCommands(res *stepexec.Result, sw *commands.StreamWriter) {
+	if res == nil || sw == nil {
+		return
+	}
+	if res.StateUpdates == nil {
+		res.StateUpdates = make(map[string]string)
+	}
+	if res.Outputs == nil {
+		res.Outputs = make(map[string]string)
+	}
+	if res.EnvUpdates == nil {
+		res.EnvUpdates = make(map[string]string)
+	}
+	for k, v := range sw.StateUpdates {
+		res.StateUpdates[k] = v
+	}
+	for k, v := range sw.Outputs {
+		res.Outputs[k] = v
+	}
+	for k, v := range sw.EnvUpdates {
+		res.EnvUpdates[k] = v
+	}
+	if len(sw.PathPrepend) > 0 {
+		res.PathPrepend = append(sw.PathPrepend, res.PathPrepend...)
 	}
 }
 

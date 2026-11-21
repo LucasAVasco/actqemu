@@ -67,3 +67,33 @@ func TestMaskerAndStreamWriter(t *testing.T) {
 		}
 	}
 }
+
+func TestLegacyStateOutputEnvAndPathCommands(t *testing.T) {
+	var out bytes.Buffer
+	sw := NewStreamWriter(&out, NewMasker(), true, false)
+
+	lines := "::save-state name=isPost::true\n" +
+		"::set-output name=ver::1.2.3\n" +
+		"::set-env name=FOO::bar\n" +
+		"::add-path::/opt/tools/bin\n"
+	if _, err := sw.Write([]byte(lines)); err != nil {
+		t.Fatal(err)
+	}
+	_ = sw.Flush()
+
+	if sw.StateUpdates["isPost"] != "true" {
+		t.Errorf("StateUpdates[isPost] = %q, want true", sw.StateUpdates["isPost"])
+	}
+	if sw.Outputs["ver"] != "1.2.3" {
+		t.Errorf("Outputs[ver] = %q, want 1.2.3", sw.Outputs["ver"])
+	}
+	if sw.EnvUpdates["FOO"] != "bar" {
+		t.Errorf("EnvUpdates[FOO] = %q, want bar", sw.EnvUpdates["FOO"])
+	}
+	if len(sw.PathPrepend) != 1 || sw.PathPrepend[0] != "/opt/tools/bin" {
+		t.Errorf("PathPrepend = %v, want [/opt/tools/bin]", sw.PathPrepend)
+	}
+	if out.Len() != 0 {
+		t.Errorf("legacy commands should not leak to stdout, got %q", out.String())
+	}
+}

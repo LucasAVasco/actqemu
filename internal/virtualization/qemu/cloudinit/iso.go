@@ -66,8 +66,8 @@ write_files:
       WantedBy=multi-user.target
 
 runcmd:
-  - mkdir -p /home/runner/work /tmp/actqemu /mnt/cidata
-  - chown -R runner:runner /home/runner/work /tmp/actqemu
+  - mkdir -p /home/runner/work /tmp/actqemu /opt/hostedtoolcache /mnt/cidata
+  - chown -R runner:runner /home/runner/work /tmp/actqemu /opt/hostedtoolcache
   - |
     set -e
     DEV="$(blkid -t LABEL=CIDATA -o device || blkid -t LABEL=cidata -o device || true)"

@@ -64,7 +64,8 @@ func ParseLine(line string) (*Command, bool) {
 
 func isSupportedCommand(name string) bool {
 	switch name {
-	case "debug", "notice", "warning", "error", "group", "endgroup", "add-mask", "add-matcher", "remove-matcher":
+	case "debug", "notice", "warning", "error", "group", "endgroup", "add-mask", "add-matcher", "remove-matcher",
+		"save-state", "set-output", "set-env", "add-path":
 		return true
 	default:
 		return false

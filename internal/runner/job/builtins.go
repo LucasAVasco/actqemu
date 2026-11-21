@@ -19,6 +19,7 @@ type builtinKind string
 
 const (
 	builtinNone             builtinKind = ""
+	builtinCheckout         builtinKind = "checkout"
 	builtinUploadArtifact   builtinKind = "upload-artifact"
 	builtinDownloadArtifact builtinKind = "download-artifact"
 	builtinCache            builtinKind = "cache"
@@ -38,6 +39,8 @@ func detectBuiltinAction(uses string) builtinKind {
 		trimmed = trimmed[:atIdx]
 	}
 	switch trimmed {
+	case "actions/checkout":
+		return builtinCheckout
 	case "actions/upload-artifact":
 		return builtinUploadArtifact
 	case "actions/download-artifact":
@@ -74,6 +77,18 @@ func runBuiltinAction(
 	}
 
 	switch kind {
+	case builtinCheckout:
+		if repo := strings.TrimSpace(with["repository"]); repo != "" {
+			res.Err = fmt.Errorf("cross-repository actions/checkout (repository=%q) is not supported in local mode", repo)
+			return res, nil, res.Err
+		}
+		fmt.Fprintf(out, "[local checkout] using host workspace at %s\n", guestWorkspace)
+		res.Status = stepexec.StatusSuccess
+		res.Outcome = stepexec.StatusSuccess
+		res.Conclusion = stepexec.StatusSuccess
+		res.Duration = time.Since(start)
+		return res, nil, nil
+
 	case builtinUploadArtifact:
 		if artStore == nil {
 			res.Err = fmt.Errorf("artifact store is not configured")
