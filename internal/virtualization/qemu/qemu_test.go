@@ -162,7 +162,7 @@ func TestConvertArgsAndPreparedImageManager(t *testing.T) {
 
 	// Verify ProvisionScript includes key runner tools.
 	script := qemu.ProvisionScript()
-	for _, needle := range []string{"docker.io", "build-essential", "make", "usermod -aG docker runner", "corepack", "/opt/hostedtoolcache"} {
+	for _, needle := range []string{"docker.io", "build-essential", "make", "usermod -aG docker runner", "corepack@latest", "corepack enable", "/opt/hostedtoolcache"} {
 		if !strings.Contains(script, needle) {
 			t.Errorf("ProvisionScript missing %q", needle)
 		}

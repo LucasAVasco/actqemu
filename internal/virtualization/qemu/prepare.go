@@ -52,11 +52,15 @@ echo "==> Configuring runner user for Docker..."
 sudo usermod -aG docker runner
 sudo systemctl enable docker
 
-echo "==> Installing Node.js 20 LTS (with npm and corepack)..."
+echo "==> Installing Node.js 20 LTS (with npm and latest corepack)..."
 NODE_VER="v20.19.0"
 curl -fsSL "https://nodejs.org/dist/${NODE_VER}/node-${NODE_VER}-linux-x64.tar.gz" -o /tmp/node.tar.gz
 sudo tar -C /usr/local --strip-components=1 -xzf /tmp/node.tar.gz
 rm -f /tmp/node.tar.gz
+sudo npm install -g corepack@latest
+sudo corepack enable
+sudo chgrp -R runner /usr/local/bin /usr/local/lib/node_modules
+sudo chmod -R g+w /usr/local/bin /usr/local/lib/node_modules
 node --version
 npm --version
 corepack --version
