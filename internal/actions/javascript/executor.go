@@ -148,6 +148,7 @@ func (e *Executor) RunPhase(ctx context.Context, opts PhaseOptions) (*stepexec.R
 		env["STATE_"+k] = v
 	}
 
+	env["ACTQEMU"] = "true"
 	env["GITHUB_ACTION"] = opts.ActionID
 	env["GITHUB_ACTION_PATH"] = opts.GuestActionDir
 	env["GITHUB_ACTION_REPOSITORY"] = opts.Action.Ref.Repository()

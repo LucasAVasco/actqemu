@@ -117,3 +117,36 @@ func TestSchedulerFailFastCancelsSiblings(t *testing.T) {
 		t.Errorf("expected fail-fast to cancel sibling matrix job; cancelled=%v status=%s", siblingCancelled.Load(), summary.Results["m (n=2)"].Status)
 	}
 }
+
+func TestSchedulerActqemuJobCondition(t *testing.T) {
+	wf := &model.Workflow{
+		Name:     "EnvID",
+		JobOrder: []string{"github-only", "actqemu-only"},
+		Jobs: map[string]*model.Job{
+			"github-only":  {ID: "github-only", If: "${{ vars.ACTQEMU != 'true' }}", RunsOn: []string{"ubuntu-latest"}},
+			"actqemu-only": {ID: "actqemu-only", If: "${{ vars.ACTQEMU == 'true' }}", RunsOn: []string{"ubuntu-latest"}},
+		},
+	}
+	plan, err := planner.BuildPlan(wf, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var ran []string
+	summary, err := Run(context.Background(), plan, func(_ context.Context, pj *planner.PlannedJob, _ map[string]*exprctx.NeedContext) (*jobexec.Result, error) {
+		ran = append(ran, pj.JobID)
+		return &jobexec.Result{JobID: pj.JobID, Status: stepexec.StatusSuccess}, nil
+	}, Options{MaxConcurrent: 1})
+	if err != nil {
+		t.Fatalf("scheduler.Run failed: %v", err)
+	}
+	if summary.Results["github-only"].Status != stepexec.StatusSkipped {
+		t.Errorf("github-only status = %s, want skipped", summary.Results["github-only"].Status)
+	}
+	if summary.Results["actqemu-only"].Status != stepexec.StatusSuccess {
+		t.Errorf("actqemu-only status = %s, want success", summary.Results["actqemu-only"].Status)
+	}
+	if len(ran) != 1 || ran[0] != "actqemu-only" {
+		t.Errorf("ran jobs = %v, want [actqemu-only]", ran)
+	}
+}

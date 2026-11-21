@@ -152,6 +152,8 @@ func (e *Executor) Run(ctx context.Context, opts RunOptions) (*stepexec.Result, 
 			stepEnv[k] = iv
 			stepEvalEnv[k] = iv
 		}
+		stepEnv["ACTQEMU"] = "true"
+		stepEvalEnv["ACTQEMU"] = "true"
 		childCtx.Env = stepEvalEnv
 
 		subExecID := fmt.Sprintf("%s-c%d", opts.ExecutionID, i+1)
@@ -341,6 +343,8 @@ func cloneContextForComposite(parent *exprctx.EvalContext, guestActionDir string
 		}
 		c.WorkspaceDir = parent.WorkspaceDir
 	}
+	c.Vars["ACTQEMU"] = "true"
+	c.Env["ACTQEMU"] = "true"
 	c.GitHub["action_path"] = guestActionDir
 	return c
 }

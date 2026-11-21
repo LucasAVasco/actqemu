@@ -393,3 +393,72 @@ func TestJobExecutorCheckoutAndLegacySaveState(t *testing.T) {
 		t.Error("expected post hook to receive STATE_isPost=true from ::save-state command")
 	}
 }
+
+func TestJobExecutorActqemuEnvIdentification(t *testing.T) {
+	wsDir := t.TempDir()
+	actDir := filepath.Join(wsDir, "js-env-check")
+	if err := os.MkdirAll(actDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(actDir, "action.yml"), []byte("runs:\n  using: node20\n  main: index.js\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(actDir, "index.js"), []byte("// js"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	backend := &mockBackend{}
+	client := newMockGuestClient()
+	var seenExecs []guestclient.ExecOptions
+	client.onExecute = func(_ int, opts guestclient.ExecOptions, _ map[string][]byte) *guestclient.ExecResult {
+		seenExecs = append(seenExecs, opts)
+		return &guestclient.ExecResult{PID: 1, ExitCode: 0}
+	}
+
+	exec := jobexec.NewExecutor(backend, func(_ virtualization.VMInfo) (guestclient.Client, error) {
+		return client, nil
+	}, nil)
+
+	res, err := exec.Run(context.Background(), jobexec.Options{
+		Workflow: &model.Workflow{
+			Name: "EnvID",
+			Env:  map[string]string{"USER_WF": "1", "ACTQEMU": "override-attempt"},
+		},
+		Job: &model.Job{
+			ID:     "actqemu-only",
+			RunsOn: []string{"ubuntu-24.04"},
+			Env:    map[string]string{"USER_JOB": "2"},
+			Steps: []*model.Step{
+				{
+					Name: "GitHub-only step",
+					If:   "${{ vars.ACTQEMU != 'true' && env.ACTQEMU != 'true' }}",
+					Run:  "echo github",
+				},
+				{
+					Name: "actqemu-only shell step",
+					If:   "${{ vars.ACTQEMU == 'true' && env.ACTQEMU == 'true' }}",
+					Env:  map[string]string{"USER_STEP": "3"},
+					Run:  "echo ${{ vars.ACTQEMU }}-${{ env.ACTQEMU }}",
+				},
+				{
+					Name: "actqemu JS action",
+					If:   "${{ vars.ACTQEMU == 'true' && env.ACTQEMU == 'true' }}",
+					Uses: "./js-env-check",
+				},
+			},
+		},
+		WorkDir:     wsDir,
+		NodeRuntime: fakeRuntimeProvisioner{},
+	})
+	if err != nil || res.Status != stepexec.StatusSuccess {
+		t.Fatalf("Run failed: res=%+v err=%v", res, err)
+	}
+	if len(seenExecs) != 2 {
+		t.Fatalf("expected 2 executed steps (github-only skipped), got %d", len(seenExecs))
+	}
+	for idx, ex := range seenExecs {
+		if ex.Env["ACTQEMU"] != "true" {
+			t.Errorf("exec[%d] Env[ACTQEMU] = %q, want true", idx, ex.Env["ACTQEMU"])
+		}
+	}
+}

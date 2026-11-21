@@ -102,4 +102,7 @@ func TestExecutorMissingRuntimeAndSuccess(t *testing.T) {
 	if fgOK.lastExec.Executable != "/usr/bin/podman" {
 		t.Errorf("Executable = %q, want /usr/bin/podman", fgOK.lastExec.Executable)
 	}
+	if !strings.Contains(strings.Join(fgOK.lastExec.Args, " "), "-e ACTQEMU=true") {
+		t.Errorf("expected -e ACTQEMU=true in docker run args: %v", fgOK.lastExec.Args)
+	}
 }

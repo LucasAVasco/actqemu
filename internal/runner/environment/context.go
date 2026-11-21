@@ -126,11 +126,14 @@ func Build(opts BuildOptions) (*exprctx.EvalContext, map[string]string) {
 	for k, v := range opts.Vars {
 		ctx.Vars[k] = v
 	}
+	ctx.Vars["ACTQEMU"] = "true"
+	ctx.Env["ACTQEMU"] = "true"
 	for k, v := range opts.Secrets {
 		ctx.Secrets[k] = v
 	}
 
 	env := map[string]string{
+		"ACTQEMU":                         "true",
 		"CI":                              "true",
 		"COREPACK_ENABLE_DOWNLOAD_PROMPT": "0",
 		"GITHUB_ACTION":                   "",

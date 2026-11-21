@@ -145,6 +145,7 @@ func (e *Executor) Run(ctx context.Context, st *model.Step, sctx Context) (*Resu
 	for k, v := range st.Env {
 		env[k] = v
 	}
+	env["ACTQEMU"] = "true"
 	env["GITHUB_ENV"] = envFile
 	env["GITHUB_OUTPUT"] = outputFile
 	env["GITHUB_PATH"] = pathFile

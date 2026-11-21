@@ -17,14 +17,14 @@ func TestBuildAndDetectGitInfo(t *testing.T) {
 		EventName:      "pull_request",
 		EventPathGuest: "/tmp/actqemu/event.json",
 		Secrets:        map[string]string{"TOK": "sec"},
-		Vars:           map[string]string{"ENV": "dev"},
+		Vars:           map[string]string{"ENV": "dev", "ACTQEMU": "false"},
 	})
 
-	if env["GITHUB_EVENT_NAME"] != "pull_request" || env["RUNNER_OS"] != "Linux" || env["GITHUB_WORKSPACE"] != "/home/runner/work/repo" {
+	if env["GITHUB_EVENT_NAME"] != "pull_request" || env["RUNNER_OS"] != "Linux" || env["GITHUB_WORKSPACE"] != "/home/runner/work/repo" || env["ACTQEMU"] != "true" {
 		t.Errorf("unexpected env: %+v", env)
 	}
-	if ctx.Secrets["TOK"] != "sec" || ctx.Vars["ENV"] != "dev" || ctx.GitHub["workflow"] != "CI" {
-		t.Errorf("unexpected context: secrets=%v vars=%v github=%v", ctx.Secrets, ctx.Vars, ctx.GitHub)
+	if ctx.Secrets["TOK"] != "sec" || ctx.Vars["ENV"] != "dev" || ctx.Vars["ACTQEMU"] != "true" || ctx.Env["ACTQEMU"] != "true" || ctx.GitHub["workflow"] != "CI" {
+		t.Errorf("unexpected context: secrets=%v vars=%v env=%v github=%v", ctx.Secrets, ctx.Vars, ctx.Env, ctx.GitHub)
 	}
 
 	// Real git repository extracts branch, commit SHA, and remote repo name.

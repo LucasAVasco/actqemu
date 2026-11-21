@@ -203,6 +203,7 @@ func (e *Executor) Run(ctx context.Context, opts RunOptions) (*stepexec.Result, 
 			env[k] = v
 		}
 	}
+	env["ACTQEMU"] = "true"
 	env["GITHUB_WORKSPACE"] = "/github/workspace"
 	env["GITHUB_ENV"] = "/github/file_commands/env"
 	env["GITHUB_OUTPUT"] = "/github/file_commands/output"

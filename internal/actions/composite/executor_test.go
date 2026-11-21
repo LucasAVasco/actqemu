@@ -81,7 +81,7 @@ func TestCompositeExecutorRunAndDepthLimit(t *testing.T) {
 				Steps: []metadata.CompositeStep{
 					{ID: "s1", Shell: "bash", Run: "echo ${{ inputs.prefix }}-${{ inputs.variant }}"},
 					{ID: "s2", If: "false", Shell: "bash", Run: "echo skipped"},
-					{ID: "s3", Shell: "bash", Run: "echo ${{ env.COMP_VAR }}"},
+					{ID: "s3", If: "vars.ACTQEMU == 'true' && env.ACTQEMU == 'true'", Shell: "bash", Run: "echo ${{ env.COMP_VAR }}"},
 				},
 			},
 		},

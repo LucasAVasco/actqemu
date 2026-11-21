@@ -321,6 +321,9 @@ func (e *Executor) Run(ctx context.Context, opts Options) (*Result, error) {
 		baseEnv[k] = iv
 		evalCtx.Env[k] = iv
 	}
+	baseEnv["ACTQEMU"] = "true"
+	evalCtx.Env["ACTQEMU"] = "true"
+	evalCtx.Vars["ACTQEMU"] = "true"
 
 	masker := commands.NewMasker()
 	for _, secretVal := range opts.Secrets {
@@ -603,6 +606,7 @@ func (e *Executor) Run(ctx context.Context, opts Options) (*Result, error) {
 			for k := range st.Env {
 				stepEvalEnv[k] = stepEnv[k]
 			}
+			stepEvalEnv["ACTQEMU"] = "true"
 
 			savedEnv := evalCtx.Env
 			evalCtx.Env = stepEvalEnv
@@ -767,6 +771,7 @@ func mergeStepEnv(baseEnv, stepOverrides map[string]string, evalCtx *exprctx.Eva
 		}
 		merged[k] = iv
 	}
+	merged["ACTQEMU"] = "true"
 	return merged, nil
 }
 

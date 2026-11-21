@@ -12,6 +12,7 @@
   - Functions: `success()`, `failure()`, `always()`, `cancelled()`, `contains()`, `startsWith()`, `endsWith()`, `format()`, `join()`, `toJSON()`, `fromJSON()`, `hashFiles()`.
 - **Runner Environment & Commands**:
   - `GITHUB_*` and `RUNNER_*` environment variables (populated locally without fabricating GitHub tokens).
+  - Built-in environment identification: `vars.ACTQEMU` (`"true"` in job and step expressions), `env.ACTQEMU` (`"true"` in step expressions), and `ACTQEMU=true` in every step's process environment (shell, JavaScript, composite, and Docker actions).
   - Runner files: `GITHUB_ENV`, `GITHUB_OUTPUT`, `GITHUB_PATH`, `GITHUB_STATE`, `GITHUB_STEP_SUMMARY`, `GITHUB_EVENT_PATH` (single-line and heredoc).
   - Workflow commands: `::debug::`, `::notice::`, `::warning::`, `::error::`, `::group::`, `::endgroup::`, `::add-mask::`, `::add-matcher::`, `::remove-matcher::`.
   - Automatic secret masking (`***`) in host logs.

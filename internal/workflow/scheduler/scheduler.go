@@ -233,6 +233,7 @@ func combineResult(current, next string) string {
 
 func cloneBaseContext(base *exprctx.EvalContext) *exprctx.EvalContext {
 	c := exprctx.New()
+	c.Vars["ACTQEMU"] = "true"
 	if base == nil {
 		return c
 	}
@@ -251,6 +252,7 @@ func cloneBaseContext(base *exprctx.EvalContext) *exprctx.EvalContext {
 	for k, v := range base.Secrets {
 		c.Secrets[k] = v
 	}
+	c.Vars["ACTQEMU"] = "true"
 	c.WorkspaceDir = base.WorkspaceDir
 	return c
 }
