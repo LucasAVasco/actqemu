@@ -19,6 +19,7 @@ import (
 	exprctx "github.com/LucasAVAsco/actqemu/internal/expression/context"
 	"github.com/LucasAVAsco/actqemu/internal/expression/evaluator"
 	guestclient "github.com/LucasAVAsco/actqemu/internal/guest/client"
+	"github.com/LucasAVAsco/actqemu/internal/logging"
 	"github.com/LucasAVAsco/actqemu/internal/runner/commands"
 	"github.com/LucasAVAsco/actqemu/internal/runner/environment"
 	stepexec "github.com/LucasAVAsco/actqemu/internal/runner/step"
@@ -108,9 +109,9 @@ type preparedAction struct {
 // Run executes a single job inside a dedicated virtual machine.
 func (e *Executor) Run(ctx context.Context, opts Options) (*Result, error) {
 	start := time.Now()
-	out := opts.Output
-	if out == nil {
-		out = io.Discard
+	rawOut := opts.Output
+	if rawOut == nil {
+		rawOut = io.Discard
 	}
 
 	if opts.Job.TimeoutMinutes > 0 {
@@ -137,6 +138,10 @@ func (e *Executor) Run(ctx context.Context, opts Options) (*Result, error) {
 	if displayJob == "" {
 		displayJob = opts.Job.DisplayName()
 	}
+	jobOut := logging.NewPrefixedWriter(rawOut, displayJob)
+	defer jobOut.Flush()
+	out := io.Writer(jobOut)
+
 	fmt.Fprintf(out, "==> Job %q (%s)\n", displayJob, runnerLabel)
 
 	// Resolve all `uses:` action references upfront before booting the VM.
@@ -755,7 +760,7 @@ func (e *Executor) Run(ctx context.Context, opts Options) (*Result, error) {
 	}
 
 	res.Status = stepexec.StatusSuccess
-	fmt.Fprintf(out, "\n==> Job %q succeeded (%s)\n", opts.Job.DisplayName(), res.Duration.Round(time.Millisecond))
+	fmt.Fprintf(out, "\n==> Job %q succeeded (%s)\n", displayJob, res.Duration.Round(time.Millisecond))
 	return res, nil
 }
 

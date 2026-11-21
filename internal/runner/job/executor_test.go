@@ -143,8 +143,8 @@ func TestJobExecutorSuccessAndCleanup(t *testing.T) {
 	if !backend.vm.started || !backend.vm.stopped || !backend.vm.cleaned {
 		t.Errorf("expected VM started/stopped/cleaned, got %+v", backend.vm)
 	}
-	if !strings.Contains(out.String(), "output-step") {
-		t.Errorf("expected streamed output in buffer, got %q", out.String())
+	if !strings.Contains(out.String(), "[test] output-step") || !strings.Contains(out.String(), "[test] --- Step 1/2: Step 1 ---") {
+		t.Errorf("expected job-prefixed streamed output in buffer, got %q", out.String())
 	}
 }
 
