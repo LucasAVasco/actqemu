@@ -1,0 +1,454 @@
+package metrics
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	guestv1 "github.com/LucasAVAsco/actqemu/proto/guest/v1"
+)
+
+// Sampler abstracts fetching an instantaneous resource usage snapshot from the guest VM.
+type Sampler interface {
+	GetResourceUsage(ctx context.Context) (*guestv1.ResourceUsageResponse, error)
+}
+
+// RangeBytes tracks min/avg/max byte usage against a VM total capacity.
+type RangeBytes struct {
+	Total   uint64
+	Min     uint64
+	Max     uint64
+	Sum     float64
+	Samples int
+}
+
+func (r *RangeBytes) Record(used, total uint64) {
+	if total > 0 {
+		r.Total = total
+	}
+	if r.Samples == 0 || used < r.Min {
+		r.Min = used
+	}
+	if used > r.Max {
+		r.Max = used
+	}
+	r.Sum += float64(used)
+	r.Samples++
+}
+
+func (r RangeBytes) Avg() uint64 {
+	if r.Samples == 0 {
+		return 0
+	}
+	return uint64(r.Sum / float64(r.Samples))
+}
+
+func (r RangeBytes) Pct(val uint64) float64 {
+	if r.Total == 0 {
+		return 0
+	}
+	return (float64(val) / float64(r.Total)) * 100.0
+}
+
+// RangePct tracks min/avg/max percentage usage (0..100%).
+type RangePct struct {
+	Min     float64
+	Max     float64
+	Sum     float64
+	Samples int
+}
+
+func (r *RangePct) Record(pct float64) {
+	if pct < 0 {
+		pct = 0
+	}
+	if pct > 100 {
+		pct = 100
+	}
+	if r.Samples == 0 || pct < r.Min {
+		r.Min = pct
+	}
+	if pct > r.Max {
+		r.Max = pct
+	}
+	r.Sum += pct
+	r.Samples++
+}
+
+func (r RangePct) Avg() float64 {
+	if r.Samples == 0 {
+		return 0
+	}
+	return r.Sum / float64(r.Samples)
+}
+
+// Summary holds aggregated VM resource usage for a job or a single step.
+type Summary struct {
+	Memory          RangeBytes
+	Swap            RangeBytes
+	Disk            RangeBytes
+	DiskBeforeBytes uint64
+	DiskAfterBytes  uint64
+	CPUAll          RangePct
+	CPUBeforePct    float64
+	HasCPUBefore    bool
+	PerCPU          map[uint32]*RangePct
+	PerCPUBeforePct map[uint32]float64
+}
+
+func newSummary() *Summary {
+	return &Summary{
+		PerCPU:          make(map[uint32]*RangePct),
+		PerCPUBeforePct: make(map[uint32]float64),
+	}
+}
+
+func (s *Summary) clone() *Summary {
+	if s == nil {
+		return nil
+	}
+	cp := *s
+	cp.PerCPU = make(map[uint32]*RangePct, len(s.PerCPU))
+	for k, v := range s.PerCPU {
+		vc := *v
+		cp.PerCPU[k] = &vc
+	}
+	cp.PerCPUBeforePct = make(map[uint32]float64, len(s.PerCPUBeforePct))
+	for k, v := range s.PerCPUBeforePct {
+		cp.PerCPUBeforePct[k] = v
+	}
+	return &cp
+}
+
+func (s *Summary) recordSnapshot(snap *guestv1.ResourceUsageResponse, prev *guestv1.ResourceUsageResponse) {
+	if snap == nil {
+		return
+	}
+	s.Memory.Record(snap.GetMemUsedBytes(), snap.GetMemTotalBytes())
+	s.Swap.Record(snap.GetSwapUsedBytes(), snap.GetSwapTotalBytes())
+	s.Disk.Record(snap.GetDiskUsedBytes(), snap.GetDiskTotalBytes())
+	s.DiskAfterBytes = snap.GetDiskUsedBytes()
+
+	if prev != nil {
+		if pct, ok := cpuDeltaPct(prev.GetCpuTotalTicks(), prev.GetCpuIdleTicks(), snap.GetCpuTotalTicks(), snap.GetCpuIdleTicks()); ok {
+			s.CPUAll.Record(pct)
+		}
+		prevCores := make(map[uint32]*guestv1.CoreTicks, len(prev.GetPerCpu()))
+		for _, c := range prev.GetPerCpu() {
+			prevCores[c.GetCoreId()] = c
+		}
+		for _, c := range snap.GetPerCpu() {
+			if pc, ok := prevCores[c.GetCoreId()]; ok {
+				if pct, valid := cpuDeltaPct(pc.GetTotalTicks(), pc.GetIdleTicks(), c.GetTotalTicks(), c.GetIdleTicks()); valid {
+					r, exists := s.PerCPU[c.GetCoreId()]
+					if !exists {
+						r = &RangePct{}
+						s.PerCPU[c.GetCoreId()] = r
+					}
+					r.Record(pct)
+				}
+			}
+		}
+	}
+}
+
+func cpuDeltaPct(prevTotal, prevIdle, curTotal, curIdle uint64) (float64, bool) {
+	if curTotal <= prevTotal {
+		return 0, false
+	}
+	dTotal := curTotal - prevTotal
+	var dIdle uint64
+	if curIdle >= prevIdle {
+		dIdle = curIdle - prevIdle
+	}
+	if dIdle > dTotal {
+		dIdle = dTotal
+	}
+	busy := float64(dTotal-dIdle) / float64(dTotal) * 100.0
+	return busy, true
+}
+
+// Collector samples VM resource usage periodically during job and step execution.
+type Collector struct {
+	sampler  Sampler
+	interval time.Duration
+
+	mu       sync.Mutex
+	job      *Summary
+	step     *Summary
+	lastSnap *guestv1.ResourceUsageResponse
+	stopCh   chan struct{}
+	doneCh   chan struct{}
+}
+
+// NewCollector creates a Collector polling sampler at interval (default 500ms).
+func NewCollector(sampler Sampler, interval time.Duration) *Collector {
+	if interval <= 0 {
+		interval = 500 * time.Millisecond
+	}
+	return &Collector{
+		sampler:  sampler,
+		interval: interval,
+		job:      newSummary(),
+	}
+}
+
+// Start captures the pre-job baseline (DiskBefore and a short CPU baseline) and starts polling.
+func (c *Collector) Start(ctx context.Context) {
+	if c == nil || c.sampler == nil {
+		return
+	}
+
+	s1 := c.takeSample(ctx)
+	if s1 != nil {
+		c.mu.Lock()
+		c.job.DiskBeforeBytes = s1.GetDiskUsedBytes()
+		c.job.DiskAfterBytes = s1.GetDiskUsedBytes()
+		c.lastSnap = s1
+		c.mu.Unlock()
+
+		// Measure short pre-job CPU baseline (150ms).
+		select {
+		case <-ctx.Done():
+		case <-time.After(150 * time.Millisecond):
+		}
+		if s2 := c.takeSample(ctx); s2 != nil {
+			c.mu.Lock()
+			if pct, ok := cpuDeltaPct(s1.GetCpuTotalTicks(), s1.GetCpuIdleTicks(), s2.GetCpuTotalTicks(), s2.GetCpuIdleTicks()); ok {
+				c.job.CPUBeforePct = pct
+				c.job.HasCPUBefore = true
+			}
+			prevCores := make(map[uint32]*guestv1.CoreTicks, len(s1.GetPerCpu()))
+			for _, core := range s1.GetPerCpu() {
+				prevCores[core.GetCoreId()] = core
+			}
+			for _, core := range s2.GetPerCpu() {
+				if pc, ok := prevCores[core.GetCoreId()]; ok {
+					if pct, valid := cpuDeltaPct(pc.GetTotalTicks(), pc.GetIdleTicks(), core.GetTotalTicks(), core.GetIdleTicks()); valid {
+						c.job.PerCPUBeforePct[core.GetCoreId()] = pct
+					}
+				}
+			}
+			c.job.DiskBeforeBytes = s2.GetDiskUsedBytes()
+			c.job.DiskAfterBytes = s2.GetDiskUsedBytes()
+			c.lastSnap = s2
+			c.mu.Unlock()
+		}
+	}
+
+	c.stopCh = make(chan struct{})
+	c.doneCh = make(chan struct{})
+
+	go func() {
+		defer close(c.doneCh)
+		ticker := time.NewTicker(c.interval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-c.stopCh:
+				return
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				c.pollOnce(ctx)
+			}
+		}
+	}()
+}
+
+// BeginStep starts tracking metrics for a new step.
+func (c *Collector) BeginStep(ctx context.Context) {
+	if c == nil || c.sampler == nil {
+		return
+	}
+	snap := c.takeSample(ctx)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	st := newSummary()
+	if snap != nil {
+		st.DiskBeforeBytes = snap.GetDiskUsedBytes()
+		st.DiskAfterBytes = snap.GetDiskUsedBytes()
+		if c.lastSnap != nil {
+			if pct, ok := cpuDeltaPct(c.lastSnap.GetCpuTotalTicks(), c.lastSnap.GetCpuIdleTicks(), snap.GetCpuTotalTicks(), snap.GetCpuIdleTicks()); ok {
+				st.CPUBeforePct = pct
+				st.HasCPUBefore = true
+			}
+		}
+		st.recordSnapshot(snap, nil)
+		c.job.recordSnapshot(snap, c.lastSnap)
+		c.lastSnap = snap
+	}
+	c.step = st
+}
+
+// EndStep finishes tracking the current step and returns its Summary.
+func (c *Collector) EndStep(ctx context.Context) *Summary {
+	if c == nil || c.sampler == nil {
+		return nil
+	}
+	snap := c.takeSample(ctx)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	if snap != nil {
+		c.job.recordSnapshot(snap, c.lastSnap)
+		if c.step != nil {
+			c.step.recordSnapshot(snap, c.lastSnap)
+		}
+		c.lastSnap = snap
+	}
+	out := c.step.clone()
+	c.step = nil
+	return out
+}
+
+// Stop halts background polling, takes a final sample, and returns the job Summary.
+func (c *Collector) Stop(ctx context.Context) *Summary {
+	if c == nil || c.sampler == nil {
+		return nil
+	}
+	if c.stopCh != nil {
+		close(c.stopCh)
+		<-c.doneCh
+		c.stopCh = nil
+	}
+	snap := c.takeSample(ctx)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if snap != nil {
+		c.job.recordSnapshot(snap, c.lastSnap)
+		c.lastSnap = snap
+	}
+	if c.job.Memory.Samples == 0 && c.job.Disk.Samples == 0 {
+		return nil
+	}
+	return c.job.clone()
+}
+
+func (c *Collector) pollOnce(ctx context.Context) {
+	snap := c.takeSample(ctx)
+	if snap == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.job.recordSnapshot(snap, c.lastSnap)
+	if c.step != nil {
+		c.step.recordSnapshot(snap, c.lastSnap)
+	}
+	c.lastSnap = snap
+}
+
+func (c *Collector) takeSample(ctx context.Context) *guestv1.ResourceUsageResponse {
+	callCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	snap, err := c.sampler.GetResourceUsage(callCtx)
+	if err != nil {
+		return nil
+	}
+	return snap
+}
+
+// FormatSummary writes a readable multi-line VM resource usage block with indent.
+func FormatSummary(w io.Writer, indent string, s *Summary) {
+	if w == nil || s == nil {
+		return
+	}
+
+	if s.Memory.Samples > 0 {
+		fmt.Fprintf(w, "%sMemory: min %s (%.1f%%) | avg %s (%.1f%%) | max %s (%.1f%%) [total %s]\n",
+			indent,
+			FormatBytes(s.Memory.Min), s.Memory.Pct(s.Memory.Min),
+			FormatBytes(s.Memory.Avg()), s.Memory.Pct(s.Memory.Avg()),
+			FormatBytes(s.Memory.Max), s.Memory.Pct(s.Memory.Max),
+			FormatBytes(s.Memory.Total),
+		)
+	}
+
+	if s.Swap.Samples > 0 {
+		if s.Swap.Total == 0 {
+			fmt.Fprintf(w, "%sSwap:   disabled (0 B)\n", indent)
+		} else {
+			fmt.Fprintf(w, "%sSwap:   min %s (%.1f%%) | avg %s (%.1f%%) | max %s (%.1f%%) [total %s]\n",
+				indent,
+				FormatBytes(s.Swap.Min), s.Swap.Pct(s.Swap.Min),
+				FormatBytes(s.Swap.Avg()), s.Swap.Pct(s.Swap.Avg()),
+				FormatBytes(s.Swap.Max), s.Swap.Pct(s.Swap.Max),
+				FormatBytes(s.Swap.Total),
+			)
+		}
+	}
+
+	if s.Disk.Samples > 0 {
+		delta := int64(s.DiskAfterBytes) - int64(s.DiskBeforeBytes)
+		deltaSign := "+"
+		absDelta := uint64(delta)
+		if delta < 0 {
+			deltaSign = "-"
+			absDelta = uint64(-delta)
+		}
+		fmt.Fprintf(w, "%sDisk:   min %s (%.1f%%) | avg %s (%.1f%%) | max %s (%.1f%%) [total %s] | before %s -> after %s (%s%s)\n",
+			indent,
+			FormatBytes(s.Disk.Min), s.Disk.Pct(s.Disk.Min),
+			FormatBytes(s.Disk.Avg()), s.Disk.Pct(s.Disk.Avg()),
+			FormatBytes(s.Disk.Max), s.Disk.Pct(s.Disk.Max),
+			FormatBytes(s.Disk.Total),
+			FormatBytes(s.DiskBeforeBytes),
+			FormatBytes(s.DiskAfterBytes),
+			deltaSign, FormatBytes(absDelta),
+		)
+	}
+
+	if s.CPUAll.Samples > 0 || s.HasCPUBefore {
+		beforeStr := "n/a"
+		if s.HasCPUBefore {
+			beforeStr = fmt.Sprintf("%.1f%%", s.CPUBeforePct)
+		}
+		vcpuCount := len(s.PerCPU)
+		totalLabel := "100% VM"
+		if vcpuCount > 0 {
+			totalLabel = fmt.Sprintf("%d vCPUs = 100%%", vcpuCount)
+		}
+		fmt.Fprintf(w, "%sCPU:    before %s | all min %.1f%% | avg %.1f%% | max %.1f%% [%s]\n",
+			indent, beforeStr, s.CPUAll.Min, s.CPUAll.Avg(), s.CPUAll.Max, totalLabel,
+		)
+
+		if len(s.PerCPU) > 0 {
+			ids := make([]uint32, 0, len(s.PerCPU))
+			for id := range s.PerCPU {
+				ids = append(ids, id)
+			}
+			sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+			parts := make([]string, 0, len(ids))
+			for _, id := range ids {
+				r := s.PerCPU[id]
+				parts = append(parts, fmt.Sprintf("vCPU%d %.1f/%.1f/%.1f%%", id, r.Min, r.Avg(), r.Max))
+			}
+			fmt.Fprintf(w, "%sPerCPU: %s (min/avg/max)\n", indent, strings.Join(parts, " | "))
+		}
+	}
+}
+
+// FormatBytes formats a byte count into human-readable IEC units (B, KiB, MiB, GiB).
+func FormatBytes(b uint64) string {
+	const (
+		kib = 1024
+		mib = 1024 * kib
+		gib = 1024 * mib
+	)
+	switch {
+	case b >= gib:
+		return fmt.Sprintf("%.2f GiB", float64(b)/float64(gib))
+	case b >= mib:
+		return fmt.Sprintf("%.1f MiB", float64(b)/float64(mib))
+	case b >= kib:
+		return fmt.Sprintf("%.1f KiB", float64(b)/float64(kib))
+	default:
+		return fmt.Sprintf("%d B", b)
+	}
+}

@@ -10,6 +10,7 @@ service GuestAgent {
   rpc Download(DownloadRequest) returns (stream FileChunk);
   rpc Terminate(TerminateRequest) returns (TerminateResponse);
   rpc GetSystemInfo(SystemInfoRequest) returns (SystemInfoResponse);
+  rpc GetResourceUsage(ResourceUsageRequest) returns (ResourceUsageResponse);
 }
 
 message ExecuteRequest {
@@ -85,4 +86,25 @@ message SystemInfoResponse {
   string kernel_version = 4;
   string agent_version = 5;
   string protocol_version = 6;
+}
+
+message ResourceUsageRequest {}
+
+message CoreTicks {
+  uint32 core_id = 1;
+  uint64 total_ticks = 2;
+  uint64 idle_ticks = 3;
+}
+
+message ResourceUsageResponse {
+  uint64 mem_total_bytes = 1;
+  uint64 mem_used_bytes = 2;
+  uint64 swap_total_bytes = 3;
+  uint64 swap_used_bytes = 4;
+  uint64 disk_total_bytes = 5;
+  uint64 disk_used_bytes = 6;
+  uint64 cpu_total_ticks = 7;
+  uint64 cpu_idle_ticks = 8;
+  repeated CoreTicks per_cpu = 9;
+  int64 timestamp_unix_ms = 10;
 }

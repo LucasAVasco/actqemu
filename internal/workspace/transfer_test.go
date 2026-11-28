@@ -20,6 +20,9 @@ func (r *recordingClient) WaitReady(context.Context) (*guestv1.SystemInfoRespons
 func (r *recordingClient) GetSystemInfo(context.Context) (*guestv1.SystemInfoResponse, error) {
 	return nil, nil
 }
+func (r *recordingClient) GetResourceUsage(context.Context) (*guestv1.ResourceUsageResponse, error) {
+	return nil, nil
+}
 func (r *recordingClient) Execute(context.Context, guestclient.ExecOptions) (*guestclient.ExecResult, error) {
 	return nil, nil
 }

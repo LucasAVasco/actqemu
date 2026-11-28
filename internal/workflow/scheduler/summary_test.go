@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/LucasAVAsco/actqemu/internal/metrics"
 	jobexec "github.com/LucasAVAsco/actqemu/internal/runner/job"
 	stepexec "github.com/LucasAVAsco/actqemu/internal/runner/step"
 	"github.com/LucasAVAsco/actqemu/internal/workflow/model"
@@ -75,5 +76,47 @@ func TestFormatSummary(t *testing.T) {
 		if !strings.Contains(out, expected) {
 			t.Errorf("summary missing %q;\ngot:\n%s", expected, out)
 		}
+	}
+}
+
+func TestFormatSummaryMetricsAndNoMetrics(t *testing.T) {
+	const gib = 1024 * 1024 * 1024
+	jobMetrics := &metrics.Summary{
+		Memory: metrics.RangeBytes{Total: 4 * gib, Min: gib, Max: 2 * gib, Sum: 3 * gib, Samples: 2},
+	}
+	stepMetrics := &metrics.Summary{
+		Memory: metrics.RangeBytes{Total: 4 * gib, Min: gib, Max: gib, Sum: gib, Samples: 1},
+	}
+
+	plan := &planner.Plan{
+		Jobs: []*planner.PlannedJob{
+			{InstanceID: "build", JobID: "build", Job: &model.Job{ID: "build"}},
+		},
+	}
+	summary := &Summary{
+		Results: map[string]*jobexec.Result{
+			"build": {
+				JobID:   "build",
+				Status:  stepexec.StatusSuccess,
+				Metrics: jobMetrics,
+				StepResults: []*stepexec.Result{
+					{Name: "Compile", Status: stepexec.StatusSuccess, Metrics: stepMetrics},
+				},
+			},
+		},
+	}
+
+	// With ShowMetrics + MetricsPerStep
+	var withSteps bytes.Buffer
+	FormatSummaryWithOptions(&withSteps, "CI", plan, summary, SummaryOptions{ShowMetrics: true, MetricsPerStep: true})
+	if !strings.Contains(withSteps.String(), "50.0%") || !strings.Contains(withSteps.String(), `Step "Compile"`) {
+		t.Errorf("expected job & step metrics, got:\n%s", withSteps.String())
+	}
+
+	// With ShowMetrics=false (--no-metrics)
+	var noMetrics bytes.Buffer
+	FormatSummaryWithOptions(&noMetrics, "CI", plan, summary, SummaryOptions{ShowMetrics: false, MetricsPerStep: true})
+	if strings.Contains(noMetrics.String(), "Memory:") {
+		t.Errorf("expected no metrics when ShowMetrics=false, got:\n%s", noMetrics.String())
 	}
 }

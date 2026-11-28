@@ -6,13 +6,25 @@ import (
 	"strings"
 	"time"
 
+	"github.com/LucasAVAsco/actqemu/internal/metrics"
 	stepexec "github.com/LucasAVAsco/actqemu/internal/runner/step"
 	"github.com/LucasAVAsco/actqemu/internal/workflow/planner"
 )
 
-// FormatSummary writes a structured post-execution summary showing every planned job's
-// outcome, duration, failing step reasons, and overall totals.
+// SummaryOptions controls what details are rendered in the execution summary.
+type SummaryOptions struct {
+	ShowMetrics    bool
+	MetricsPerStep bool
+}
+
+// FormatSummary writes a post-execution summary with per-job VM resource usage enabled.
 func FormatSummary(w io.Writer, workflowName string, plan *planner.Plan, summary *Summary) {
+	FormatSummaryWithOptions(w, workflowName, plan, summary, SummaryOptions{ShowMetrics: true})
+}
+
+// FormatSummaryWithOptions writes a structured post-execution summary showing every planned job's
+// outcome, duration, failing step reasons, optional VM resource usage, and overall totals.
+func FormatSummaryWithOptions(w io.Writer, workflowName string, plan *planner.Plan, summary *Summary, opts SummaryOptions) {
 	if w == nil || plan == nil || summary == nil {
 		return
 	}
@@ -73,6 +85,29 @@ func FormatSummary(w io.Writer, workflowName string, plan *planner.Plan, summary
 			}
 			if !printedStepErr && res.Err != nil {
 				fmt.Fprintf(w, "         └─ %v\n", res.Err)
+			}
+		}
+
+		if opts.ShowMetrics {
+			if res.Metrics != nil {
+				metrics.FormatSummary(w, "         ", res.Metrics)
+			}
+			if opts.MetricsPerStep {
+				for _, sRes := range res.StepResults {
+					if sRes == nil || sRes.Metrics == nil {
+						continue
+					}
+					name := sRes.Name
+					if name == "" {
+						name = sRes.ExecutionID
+					}
+					sDur := ""
+					if sRes.Duration > 0 {
+						sDur = fmt.Sprintf(" (%s)", sRes.Duration.Round(100*time.Millisecond))
+					}
+					fmt.Fprintf(w, "         • Step %q%s:\n", name, sDur)
+					metrics.FormatSummary(w, "             ", sRes.Metrics)
+				}
 			}
 		}
 	}

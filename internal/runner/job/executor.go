@@ -20,6 +20,7 @@ import (
 	"github.com/LucasAVAsco/actqemu/internal/expression/evaluator"
 	guestclient "github.com/LucasAVAsco/actqemu/internal/guest/client"
 	"github.com/LucasAVAsco/actqemu/internal/logging"
+	"github.com/LucasAVAsco/actqemu/internal/metrics"
 	"github.com/LucasAVAsco/actqemu/internal/runner/commands"
 	"github.com/LucasAVAsco/actqemu/internal/runner/environment"
 	stepexec "github.com/LucasAVAsco/actqemu/internal/runner/step"
@@ -50,6 +51,7 @@ type Options struct {
 	SwapSize        string
 	RetainVM        bool
 	NoColor         bool
+	NoMetrics       bool
 	Verbose         bool
 	GuestAgentPath  string
 	ActionCacheDir  string
@@ -70,6 +72,7 @@ type Result struct {
 	Outputs     map[string]string
 	VMInfo      virtualization.VMInfo
 	StepResults []*stepexec.Result
+	Metrics     *metrics.Summary
 	Duration    time.Duration
 	Err         error
 }
@@ -381,7 +384,21 @@ func (e *Executor) Run(ctx context.Context, opts Options) (*Result, error) {
 		firstFailureErr error
 		postStack       []*preparedAction
 		postCacheSaves  []*pendingCacheSave
+		metricsCol      *metrics.Collector
 	)
+
+	// Start collecting VM resource metrics from job start (not from VM boot or workspace/action prep).
+	if !opts.NoMetrics {
+		metricsCol = metrics.NewCollector(gClient, 500*time.Millisecond)
+		metricsCol.Start(ctx)
+		defer func() {
+			if metricsCol != nil && res.Metrics == nil {
+				stopCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+				res.Metrics = metricsCol.Stop(stopCtx)
+				cancel()
+			}
+		}()
+	}
 
 	// PRE PHASE: run pre hooks of JavaScript actions in forward order.
 	for i, st := range opts.Job.Steps {
@@ -517,6 +534,10 @@ func (e *Executor) Run(ctx context.Context, opts Options) (*Result, error) {
 		fmt.Fprintf(out, "\n--- Step %d/%d: %s ---\n", i+1, len(opts.Job.Steps), masker.Mask(stepName))
 		stdoutWriter := commands.NewStreamWriter(out, masker, true, opts.Verbose)
 		stderrWriter := commands.NewStreamWriter(out, masker, false, opts.Verbose)
+
+		if metricsCol != nil {
+			metricsCol.BeginStep(ctx)
+		}
 
 		var (
 			sRes   *stepexec.Result
@@ -682,6 +703,12 @@ func (e *Executor) Run(ctx context.Context, opts Options) (*Result, error) {
 		_ = stdoutWriter.Flush()
 		_ = stderrWriter.Flush()
 		mergeStreamCommands(sRes, stdoutWriter)
+		if metricsCol != nil {
+			stepM := metricsCol.EndStep(context.Background())
+			if sRes != nil {
+				sRes.Metrics = stepM
+			}
+		}
 		if sRes != nil && sRes.Name == "" {
 			sRes.Name = stepName
 		}

@@ -42,6 +42,7 @@ type ExecResult struct {
 type Client interface {
 	WaitReady(ctx context.Context) (*guestv1.SystemInfoResponse, error)
 	GetSystemInfo(ctx context.Context) (*guestv1.SystemInfoResponse, error)
+	GetResourceUsage(ctx context.Context) (*guestv1.ResourceUsageResponse, error)
 	Execute(ctx context.Context, opts ExecOptions) (*ExecResult, error)
 	Upload(ctx context.Context, producer func(send func(*guestv1.FileChunk) error) error) (*guestv1.UploadResponse, error)
 	Download(ctx context.Context, path string, consumer func(*guestv1.FileChunk) error) error
@@ -129,6 +130,10 @@ func (c *GRPCClient) WaitReady(ctx context.Context) (*guestv1.SystemInfoResponse
 
 func (c *GRPCClient) GetSystemInfo(ctx context.Context) (*guestv1.SystemInfoResponse, error) {
 	return c.client.GetSystemInfo(ctx, &guestv1.SystemInfoRequest{})
+}
+
+func (c *GRPCClient) GetResourceUsage(ctx context.Context) (*guestv1.ResourceUsageResponse, error) {
+	return c.client.GetResourceUsage(ctx, &guestv1.ResourceUsageRequest{})
 }
 
 func (c *GRPCClient) Execute(ctx context.Context, opts ExecOptions) (*ExecResult, error) {

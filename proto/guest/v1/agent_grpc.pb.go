@@ -19,11 +19,12 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	GuestAgent_Execute_FullMethodName       = "/actqemu.guest.v1.GuestAgent/Execute"
-	GuestAgent_Upload_FullMethodName        = "/actqemu.guest.v1.GuestAgent/Upload"
-	GuestAgent_Download_FullMethodName      = "/actqemu.guest.v1.GuestAgent/Download"
-	GuestAgent_Terminate_FullMethodName     = "/actqemu.guest.v1.GuestAgent/Terminate"
-	GuestAgent_GetSystemInfo_FullMethodName = "/actqemu.guest.v1.GuestAgent/GetSystemInfo"
+	GuestAgent_Execute_FullMethodName          = "/actqemu.guest.v1.GuestAgent/Execute"
+	GuestAgent_Upload_FullMethodName           = "/actqemu.guest.v1.GuestAgent/Upload"
+	GuestAgent_Download_FullMethodName         = "/actqemu.guest.v1.GuestAgent/Download"
+	GuestAgent_Terminate_FullMethodName        = "/actqemu.guest.v1.GuestAgent/Terminate"
+	GuestAgent_GetSystemInfo_FullMethodName    = "/actqemu.guest.v1.GuestAgent/GetSystemInfo"
+	GuestAgent_GetResourceUsage_FullMethodName = "/actqemu.guest.v1.GuestAgent/GetResourceUsage"
 )
 
 // GuestAgentClient is the client API for GuestAgent service.
@@ -35,6 +36,7 @@ type GuestAgentClient interface {
 	Download(ctx context.Context, in *DownloadRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[FileChunk], error)
 	Terminate(ctx context.Context, in *TerminateRequest, opts ...grpc.CallOption) (*TerminateResponse, error)
 	GetSystemInfo(ctx context.Context, in *SystemInfoRequest, opts ...grpc.CallOption) (*SystemInfoResponse, error)
+	GetResourceUsage(ctx context.Context, in *ResourceUsageRequest, opts ...grpc.CallOption) (*ResourceUsageResponse, error)
 }
 
 type guestAgentClient struct {
@@ -116,6 +118,16 @@ func (c *guestAgentClient) GetSystemInfo(ctx context.Context, in *SystemInfoRequ
 	return out, nil
 }
 
+func (c *guestAgentClient) GetResourceUsage(ctx context.Context, in *ResourceUsageRequest, opts ...grpc.CallOption) (*ResourceUsageResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ResourceUsageResponse)
+	err := c.cc.Invoke(ctx, GuestAgent_GetResourceUsage_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // GuestAgentServer is the server API for GuestAgent service.
 // All implementations must embed UnimplementedGuestAgentServer
 // for forward compatibility.
@@ -125,6 +137,7 @@ type GuestAgentServer interface {
 	Download(*DownloadRequest, grpc.ServerStreamingServer[FileChunk]) error
 	Terminate(context.Context, *TerminateRequest) (*TerminateResponse, error)
 	GetSystemInfo(context.Context, *SystemInfoRequest) (*SystemInfoResponse, error)
+	GetResourceUsage(context.Context, *ResourceUsageRequest) (*ResourceUsageResponse, error)
 	mustEmbedUnimplementedGuestAgentServer()
 }
 
@@ -149,6 +162,9 @@ func (UnimplementedGuestAgentServer) Terminate(context.Context, *TerminateReques
 }
 func (UnimplementedGuestAgentServer) GetSystemInfo(context.Context, *SystemInfoRequest) (*SystemInfoResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetSystemInfo not implemented")
+}
+func (UnimplementedGuestAgentServer) GetResourceUsage(context.Context, *ResourceUsageRequest) (*ResourceUsageResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetResourceUsage not implemented")
 }
 func (UnimplementedGuestAgentServer) mustEmbedUnimplementedGuestAgentServer() {}
 func (UnimplementedGuestAgentServer) testEmbeddedByValue()                    {}
@@ -236,6 +252,24 @@ func _GuestAgent_GetSystemInfo_Handler(srv interface{}, ctx context.Context, dec
 	return interceptor(ctx, in, info, handler)
 }
 
+func _GuestAgent_GetResourceUsage_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ResourceUsageRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(GuestAgentServer).GetResourceUsage(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: GuestAgent_GetResourceUsage_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(GuestAgentServer).GetResourceUsage(ctx, req.(*ResourceUsageRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // GuestAgent_ServiceDesc is the grpc.ServiceDesc for GuestAgent service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -250,6 +284,10 @@ var GuestAgent_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetSystemInfo",
 			Handler:    _GuestAgent_GetSystemInfo_Handler,
+		},
+		{
+			MethodName: "GetResourceUsage",
+			Handler:    _GuestAgent_GetResourceUsage_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{

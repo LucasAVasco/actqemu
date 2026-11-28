@@ -26,6 +26,8 @@ type Config struct {
 	SwapSize        string
 	MaxParallel     int
 	AbortOnFailure  bool
+	MetricsPerStep  bool
+	NoMetrics       bool
 	RetainVMs       bool
 	NoColor         bool
 	Verbose         bool

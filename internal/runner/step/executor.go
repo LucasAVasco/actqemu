@@ -10,6 +10,7 @@ import (
 	"time"
 
 	guestclient "github.com/LucasAVAsco/actqemu/internal/guest/client"
+	"github.com/LucasAVAsco/actqemu/internal/metrics"
 	"github.com/LucasAVAsco/actqemu/internal/runner/environment"
 	"github.com/LucasAVAsco/actqemu/internal/runner/shell"
 	"github.com/LucasAVAsco/actqemu/internal/workflow/model"
@@ -52,6 +53,7 @@ type Result struct {
 	Outputs      map[string]string
 	StateUpdates map[string]string
 	PathPrepend  []string
+	Metrics      *metrics.Summary
 	Err          error
 }
 

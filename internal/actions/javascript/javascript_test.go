@@ -51,6 +51,9 @@ func (m *mockGuest) WaitReady(context.Context) (*guestv1.SystemInfoResponse, err
 func (m *mockGuest) GetSystemInfo(context.Context) (*guestv1.SystemInfoResponse, error) {
 	return nil, nil
 }
+func (m *mockGuest) GetResourceUsage(context.Context) (*guestv1.ResourceUsageResponse, error) {
+	return nil, nil
+}
 func (m *mockGuest) Terminate(context.Context, string, bool) (*guestv1.TerminateResponse, error) {
 	return nil, nil
 }

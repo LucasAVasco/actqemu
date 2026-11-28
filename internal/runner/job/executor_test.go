@@ -68,6 +68,9 @@ func (c *mockGuestClient) WaitReady(_ context.Context) (*guestv1.SystemInfoRespo
 func (c *mockGuestClient) GetSystemInfo(ctx context.Context) (*guestv1.SystemInfoResponse, error) {
 	return c.WaitReady(ctx)
 }
+func (c *mockGuestClient) GetResourceUsage(context.Context) (*guestv1.ResourceUsageResponse, error) {
+	return nil, nil
+}
 func (c *mockGuestClient) Upload(_ context.Context, producer func(send func(*guestv1.FileChunk) error) error) (*guestv1.UploadResponse, error) {
 	var count int64
 	err := producer(func(chunk *guestv1.FileChunk) error {

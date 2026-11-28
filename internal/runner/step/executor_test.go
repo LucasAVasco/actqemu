@@ -28,6 +28,9 @@ func (f *fakeGuestClient) WaitReady(context.Context) (*guestv1.SystemInfoRespons
 func (f *fakeGuestClient) GetSystemInfo(context.Context) (*guestv1.SystemInfoResponse, error) {
 	return nil, nil
 }
+func (f *fakeGuestClient) GetResourceUsage(context.Context) (*guestv1.ResourceUsageResponse, error) {
+	return nil, nil
+}
 func (f *fakeGuestClient) Terminate(context.Context, string, bool) (*guestv1.TerminateResponse, error) {
 	return nil, nil
 }

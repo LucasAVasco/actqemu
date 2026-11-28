@@ -8,6 +8,7 @@ import (
 
 	guestexec "github.com/LucasAVAsco/actqemu/guest-agent/internal/exec"
 	guestfs "github.com/LucasAVAsco/actqemu/guest-agent/internal/fs"
+	guestmetrics "github.com/LucasAVAsco/actqemu/guest-agent/internal/metrics"
 	guestv1 "github.com/LucasAVAsco/actqemu/proto/guest/v1"
 )
 
@@ -69,4 +70,8 @@ func (s *Server) GetSystemInfo(_ context.Context, _ *guestv1.SystemInfoRequest) 
 		AgentVersion:    AgentVersion,
 		ProtocolVersion: ProtocolVersion,
 	}, nil
+}
+
+func (s *Server) GetResourceUsage(_ context.Context, _ *guestv1.ResourceUsageRequest) (*guestv1.ResourceUsageResponse, error) {
+	return guestmetrics.Sample("/")
 }

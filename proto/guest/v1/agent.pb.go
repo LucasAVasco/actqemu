@@ -742,6 +742,218 @@ func (x *SystemInfoResponse) GetProtocolVersion() string {
 	return ""
 }
 
+type ResourceUsageRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ResourceUsageRequest) Reset() {
+	*x = ResourceUsageRequest{}
+	mi := &file_proto_guest_v1_agent_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ResourceUsageRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ResourceUsageRequest) ProtoMessage() {}
+
+func (x *ResourceUsageRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_guest_v1_agent_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ResourceUsageRequest.ProtoReflect.Descriptor instead.
+func (*ResourceUsageRequest) Descriptor() ([]byte, []int) {
+	return file_proto_guest_v1_agent_proto_rawDescGZIP(), []int{11}
+}
+
+type CoreTicks struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	CoreId        uint32                 `protobuf:"varint,1,opt,name=core_id,json=coreId,proto3" json:"core_id,omitempty"`
+	TotalTicks    uint64                 `protobuf:"varint,2,opt,name=total_ticks,json=totalTicks,proto3" json:"total_ticks,omitempty"`
+	IdleTicks     uint64                 `protobuf:"varint,3,opt,name=idle_ticks,json=idleTicks,proto3" json:"idle_ticks,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CoreTicks) Reset() {
+	*x = CoreTicks{}
+	mi := &file_proto_guest_v1_agent_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CoreTicks) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CoreTicks) ProtoMessage() {}
+
+func (x *CoreTicks) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_guest_v1_agent_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CoreTicks.ProtoReflect.Descriptor instead.
+func (*CoreTicks) Descriptor() ([]byte, []int) {
+	return file_proto_guest_v1_agent_proto_rawDescGZIP(), []int{12}
+}
+
+func (x *CoreTicks) GetCoreId() uint32 {
+	if x != nil {
+		return x.CoreId
+	}
+	return 0
+}
+
+func (x *CoreTicks) GetTotalTicks() uint64 {
+	if x != nil {
+		return x.TotalTicks
+	}
+	return 0
+}
+
+func (x *CoreTicks) GetIdleTicks() uint64 {
+	if x != nil {
+		return x.IdleTicks
+	}
+	return 0
+}
+
+type ResourceUsageResponse struct {
+	state           protoimpl.MessageState `protogen:"open.v1"`
+	MemTotalBytes   uint64                 `protobuf:"varint,1,opt,name=mem_total_bytes,json=memTotalBytes,proto3" json:"mem_total_bytes,omitempty"`
+	MemUsedBytes    uint64                 `protobuf:"varint,2,opt,name=mem_used_bytes,json=memUsedBytes,proto3" json:"mem_used_bytes,omitempty"`
+	SwapTotalBytes  uint64                 `protobuf:"varint,3,opt,name=swap_total_bytes,json=swapTotalBytes,proto3" json:"swap_total_bytes,omitempty"`
+	SwapUsedBytes   uint64                 `protobuf:"varint,4,opt,name=swap_used_bytes,json=swapUsedBytes,proto3" json:"swap_used_bytes,omitempty"`
+	DiskTotalBytes  uint64                 `protobuf:"varint,5,opt,name=disk_total_bytes,json=diskTotalBytes,proto3" json:"disk_total_bytes,omitempty"`
+	DiskUsedBytes   uint64                 `protobuf:"varint,6,opt,name=disk_used_bytes,json=diskUsedBytes,proto3" json:"disk_used_bytes,omitempty"`
+	CpuTotalTicks   uint64                 `protobuf:"varint,7,opt,name=cpu_total_ticks,json=cpuTotalTicks,proto3" json:"cpu_total_ticks,omitempty"`
+	CpuIdleTicks    uint64                 `protobuf:"varint,8,opt,name=cpu_idle_ticks,json=cpuIdleTicks,proto3" json:"cpu_idle_ticks,omitempty"`
+	PerCpu          []*CoreTicks           `protobuf:"bytes,9,rep,name=per_cpu,json=perCpu,proto3" json:"per_cpu,omitempty"`
+	TimestampUnixMs int64                  `protobuf:"varint,10,opt,name=timestamp_unix_ms,json=timestampUnixMs,proto3" json:"timestamp_unix_ms,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
+}
+
+func (x *ResourceUsageResponse) Reset() {
+	*x = ResourceUsageResponse{}
+	mi := &file_proto_guest_v1_agent_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ResourceUsageResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ResourceUsageResponse) ProtoMessage() {}
+
+func (x *ResourceUsageResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_guest_v1_agent_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ResourceUsageResponse.ProtoReflect.Descriptor instead.
+func (*ResourceUsageResponse) Descriptor() ([]byte, []int) {
+	return file_proto_guest_v1_agent_proto_rawDescGZIP(), []int{13}
+}
+
+func (x *ResourceUsageResponse) GetMemTotalBytes() uint64 {
+	if x != nil {
+		return x.MemTotalBytes
+	}
+	return 0
+}
+
+func (x *ResourceUsageResponse) GetMemUsedBytes() uint64 {
+	if x != nil {
+		return x.MemUsedBytes
+	}
+	return 0
+}
+
+func (x *ResourceUsageResponse) GetSwapTotalBytes() uint64 {
+	if x != nil {
+		return x.SwapTotalBytes
+	}
+	return 0
+}
+
+func (x *ResourceUsageResponse) GetSwapUsedBytes() uint64 {
+	if x != nil {
+		return x.SwapUsedBytes
+	}
+	return 0
+}
+
+func (x *ResourceUsageResponse) GetDiskTotalBytes() uint64 {
+	if x != nil {
+		return x.DiskTotalBytes
+	}
+	return 0
+}
+
+func (x *ResourceUsageResponse) GetDiskUsedBytes() uint64 {
+	if x != nil {
+		return x.DiskUsedBytes
+	}
+	return 0
+}
+
+func (x *ResourceUsageResponse) GetCpuTotalTicks() uint64 {
+	if x != nil {
+		return x.CpuTotalTicks
+	}
+	return 0
+}
+
+func (x *ResourceUsageResponse) GetCpuIdleTicks() uint64 {
+	if x != nil {
+		return x.CpuIdleTicks
+	}
+	return 0
+}
+
+func (x *ResourceUsageResponse) GetPerCpu() []*CoreTicks {
+	if x != nil {
+		return x.PerCpu
+	}
+	return nil
+}
+
+func (x *ResourceUsageResponse) GetTimestampUnixMs() int64 {
+	if x != nil {
+		return x.TimestampUnixMs
+	}
+	return 0
+}
+
 var File_proto_guest_v1_agent_proto protoreflect.FileDescriptor
 
 const file_proto_guest_v1_agent_proto_rawDesc = "" +
@@ -800,14 +1012,34 @@ const file_proto_guest_v1_agent_proto_rawDesc = "" +
 	"\bhostname\x18\x03 \x01(\tR\bhostname\x12%\n" +
 	"\x0ekernel_version\x18\x04 \x01(\tR\rkernelVersion\x12#\n" +
 	"\ragent_version\x18\x05 \x01(\tR\fagentVersion\x12)\n" +
-	"\x10protocol_version\x18\x06 \x01(\tR\x0fprotocolVersion2\xa9\x03\n" +
+	"\x10protocol_version\x18\x06 \x01(\tR\x0fprotocolVersion\"\x16\n" +
+	"\x14ResourceUsageRequest\"d\n" +
+	"\tCoreTicks\x12\x17\n" +
+	"\acore_id\x18\x01 \x01(\rR\x06coreId\x12\x1f\n" +
+	"\vtotal_ticks\x18\x02 \x01(\x04R\n" +
+	"totalTicks\x12\x1d\n" +
+	"\n" +
+	"idle_ticks\x18\x03 \x01(\x04R\tidleTicks\"\xb9\x03\n" +
+	"\x15ResourceUsageResponse\x12&\n" +
+	"\x0fmem_total_bytes\x18\x01 \x01(\x04R\rmemTotalBytes\x12$\n" +
+	"\x0emem_used_bytes\x18\x02 \x01(\x04R\fmemUsedBytes\x12(\n" +
+	"\x10swap_total_bytes\x18\x03 \x01(\x04R\x0eswapTotalBytes\x12&\n" +
+	"\x0fswap_used_bytes\x18\x04 \x01(\x04R\rswapUsedBytes\x12(\n" +
+	"\x10disk_total_bytes\x18\x05 \x01(\x04R\x0ediskTotalBytes\x12&\n" +
+	"\x0fdisk_used_bytes\x18\x06 \x01(\x04R\rdiskUsedBytes\x12&\n" +
+	"\x0fcpu_total_ticks\x18\a \x01(\x04R\rcpuTotalTicks\x12$\n" +
+	"\x0ecpu_idle_ticks\x18\b \x01(\x04R\fcpuIdleTicks\x124\n" +
+	"\aper_cpu\x18\t \x03(\v2\x1b.actqemu.guest.v1.CoreTicksR\x06perCpu\x12*\n" +
+	"\x11timestamp_unix_ms\x18\n" +
+	" \x01(\x03R\x0ftimestampUnixMs2\x8e\x04\n" +
 	"\n" +
 	"GuestAgent\x12P\n" +
 	"\aExecute\x12 .actqemu.guest.v1.ExecuteRequest\x1a!.actqemu.guest.v1.ExecuteResponse0\x01\x12I\n" +
 	"\x06Upload\x12\x1b.actqemu.guest.v1.FileChunk\x1a .actqemu.guest.v1.UploadResponse(\x01\x12L\n" +
 	"\bDownload\x12!.actqemu.guest.v1.DownloadRequest\x1a\x1b.actqemu.guest.v1.FileChunk0\x01\x12T\n" +
 	"\tTerminate\x12\".actqemu.guest.v1.TerminateRequest\x1a#.actqemu.guest.v1.TerminateResponse\x12Z\n" +
-	"\rGetSystemInfo\x12#.actqemu.guest.v1.SystemInfoRequest\x1a$.actqemu.guest.v1.SystemInfoResponseB7Z5github.com/LucasAVAsco/actqemu/proto/guest/v1;guestv1b\x06proto3"
+	"\rGetSystemInfo\x12#.actqemu.guest.v1.SystemInfoRequest\x1a$.actqemu.guest.v1.SystemInfoResponse\x12c\n" +
+	"\x10GetResourceUsage\x12&.actqemu.guest.v1.ResourceUsageRequest\x1a'.actqemu.guest.v1.ResourceUsageResponseB7Z5github.com/LucasAVAsco/actqemu/proto/guest/v1;guestv1b\x06proto3"
 
 var (
 	file_proto_guest_v1_agent_proto_rawDescOnce sync.Once
@@ -821,40 +1053,46 @@ func file_proto_guest_v1_agent_proto_rawDescGZIP() []byte {
 	return file_proto_guest_v1_agent_proto_rawDescData
 }
 
-var file_proto_guest_v1_agent_proto_msgTypes = make([]protoimpl.MessageInfo, 12)
+var file_proto_guest_v1_agent_proto_msgTypes = make([]protoimpl.MessageInfo, 15)
 var file_proto_guest_v1_agent_proto_goTypes = []any{
-	(*ExecuteRequest)(nil),     // 0: actqemu.guest.v1.ExecuteRequest
-	(*ExecuteResponse)(nil),    // 1: actqemu.guest.v1.ExecuteResponse
-	(*ProcessStarted)(nil),     // 2: actqemu.guest.v1.ProcessStarted
-	(*ProcessExited)(nil),      // 3: actqemu.guest.v1.ProcessExited
-	(*FileChunk)(nil),          // 4: actqemu.guest.v1.FileChunk
-	(*UploadResponse)(nil),     // 5: actqemu.guest.v1.UploadResponse
-	(*DownloadRequest)(nil),    // 6: actqemu.guest.v1.DownloadRequest
-	(*TerminateRequest)(nil),   // 7: actqemu.guest.v1.TerminateRequest
-	(*TerminateResponse)(nil),  // 8: actqemu.guest.v1.TerminateResponse
-	(*SystemInfoRequest)(nil),  // 9: actqemu.guest.v1.SystemInfoRequest
-	(*SystemInfoResponse)(nil), // 10: actqemu.guest.v1.SystemInfoResponse
-	nil,                        // 11: actqemu.guest.v1.ExecuteRequest.EnvEntry
+	(*ExecuteRequest)(nil),        // 0: actqemu.guest.v1.ExecuteRequest
+	(*ExecuteResponse)(nil),       // 1: actqemu.guest.v1.ExecuteResponse
+	(*ProcessStarted)(nil),        // 2: actqemu.guest.v1.ProcessStarted
+	(*ProcessExited)(nil),         // 3: actqemu.guest.v1.ProcessExited
+	(*FileChunk)(nil),             // 4: actqemu.guest.v1.FileChunk
+	(*UploadResponse)(nil),        // 5: actqemu.guest.v1.UploadResponse
+	(*DownloadRequest)(nil),       // 6: actqemu.guest.v1.DownloadRequest
+	(*TerminateRequest)(nil),      // 7: actqemu.guest.v1.TerminateRequest
+	(*TerminateResponse)(nil),     // 8: actqemu.guest.v1.TerminateResponse
+	(*SystemInfoRequest)(nil),     // 9: actqemu.guest.v1.SystemInfoRequest
+	(*SystemInfoResponse)(nil),    // 10: actqemu.guest.v1.SystemInfoResponse
+	(*ResourceUsageRequest)(nil),  // 11: actqemu.guest.v1.ResourceUsageRequest
+	(*CoreTicks)(nil),             // 12: actqemu.guest.v1.CoreTicks
+	(*ResourceUsageResponse)(nil), // 13: actqemu.guest.v1.ResourceUsageResponse
+	nil,                           // 14: actqemu.guest.v1.ExecuteRequest.EnvEntry
 }
 var file_proto_guest_v1_agent_proto_depIdxs = []int32{
-	11, // 0: actqemu.guest.v1.ExecuteRequest.env:type_name -> actqemu.guest.v1.ExecuteRequest.EnvEntry
+	14, // 0: actqemu.guest.v1.ExecuteRequest.env:type_name -> actqemu.guest.v1.ExecuteRequest.EnvEntry
 	2,  // 1: actqemu.guest.v1.ExecuteResponse.started:type_name -> actqemu.guest.v1.ProcessStarted
 	3,  // 2: actqemu.guest.v1.ExecuteResponse.exited:type_name -> actqemu.guest.v1.ProcessExited
-	0,  // 3: actqemu.guest.v1.GuestAgent.Execute:input_type -> actqemu.guest.v1.ExecuteRequest
-	4,  // 4: actqemu.guest.v1.GuestAgent.Upload:input_type -> actqemu.guest.v1.FileChunk
-	6,  // 5: actqemu.guest.v1.GuestAgent.Download:input_type -> actqemu.guest.v1.DownloadRequest
-	7,  // 6: actqemu.guest.v1.GuestAgent.Terminate:input_type -> actqemu.guest.v1.TerminateRequest
-	9,  // 7: actqemu.guest.v1.GuestAgent.GetSystemInfo:input_type -> actqemu.guest.v1.SystemInfoRequest
-	1,  // 8: actqemu.guest.v1.GuestAgent.Execute:output_type -> actqemu.guest.v1.ExecuteResponse
-	5,  // 9: actqemu.guest.v1.GuestAgent.Upload:output_type -> actqemu.guest.v1.UploadResponse
-	4,  // 10: actqemu.guest.v1.GuestAgent.Download:output_type -> actqemu.guest.v1.FileChunk
-	8,  // 11: actqemu.guest.v1.GuestAgent.Terminate:output_type -> actqemu.guest.v1.TerminateResponse
-	10, // 12: actqemu.guest.v1.GuestAgent.GetSystemInfo:output_type -> actqemu.guest.v1.SystemInfoResponse
-	8,  // [8:13] is the sub-list for method output_type
-	3,  // [3:8] is the sub-list for method input_type
-	3,  // [3:3] is the sub-list for extension type_name
-	3,  // [3:3] is the sub-list for extension extendee
-	0,  // [0:3] is the sub-list for field type_name
+	12, // 3: actqemu.guest.v1.ResourceUsageResponse.per_cpu:type_name -> actqemu.guest.v1.CoreTicks
+	0,  // 4: actqemu.guest.v1.GuestAgent.Execute:input_type -> actqemu.guest.v1.ExecuteRequest
+	4,  // 5: actqemu.guest.v1.GuestAgent.Upload:input_type -> actqemu.guest.v1.FileChunk
+	6,  // 6: actqemu.guest.v1.GuestAgent.Download:input_type -> actqemu.guest.v1.DownloadRequest
+	7,  // 7: actqemu.guest.v1.GuestAgent.Terminate:input_type -> actqemu.guest.v1.TerminateRequest
+	9,  // 8: actqemu.guest.v1.GuestAgent.GetSystemInfo:input_type -> actqemu.guest.v1.SystemInfoRequest
+	11, // 9: actqemu.guest.v1.GuestAgent.GetResourceUsage:input_type -> actqemu.guest.v1.ResourceUsageRequest
+	1,  // 10: actqemu.guest.v1.GuestAgent.Execute:output_type -> actqemu.guest.v1.ExecuteResponse
+	5,  // 11: actqemu.guest.v1.GuestAgent.Upload:output_type -> actqemu.guest.v1.UploadResponse
+	4,  // 12: actqemu.guest.v1.GuestAgent.Download:output_type -> actqemu.guest.v1.FileChunk
+	8,  // 13: actqemu.guest.v1.GuestAgent.Terminate:output_type -> actqemu.guest.v1.TerminateResponse
+	10, // 14: actqemu.guest.v1.GuestAgent.GetSystemInfo:output_type -> actqemu.guest.v1.SystemInfoResponse
+	13, // 15: actqemu.guest.v1.GuestAgent.GetResourceUsage:output_type -> actqemu.guest.v1.ResourceUsageResponse
+	10, // [10:16] is the sub-list for method output_type
+	4,  // [4:10] is the sub-list for method input_type
+	4,  // [4:4] is the sub-list for extension type_name
+	4,  // [4:4] is the sub-list for extension extendee
+	0,  // [0:4] is the sub-list for field type_name
 }
 
 func init() { file_proto_guest_v1_agent_proto_init() }
@@ -874,7 +1112,7 @@ func file_proto_guest_v1_agent_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_proto_guest_v1_agent_proto_rawDesc), len(file_proto_guest_v1_agent_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   12,
+			NumMessages:   15,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

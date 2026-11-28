@@ -142,6 +142,8 @@ func execute() error {
 	rootCmd.Flags().StringVar(&cfg.SwapSize, "swap-size", cfg.SwapSize, "Swap size allocated per VM (e.g. 2G, 4G, or 0 to disable)")
 	rootCmd.Flags().IntVar(&cfg.MaxParallel, "max-parallel", cfg.MaxParallel, "Maximum number of concurrent job VMs")
 	rootCmd.Flags().BoolVar(&cfg.AbortOnFailure, "abort-on-failure", cfg.AbortOnFailure, "Abort all running jobs and skip queued jobs on the first failure")
+	rootCmd.Flags().BoolVar(&cfg.MetricsPerStep, "metrics-per-step", cfg.MetricsPerStep, "Show VM resource usage metrics per step in addition to per job")
+	rootCmd.Flags().BoolVar(&cfg.NoMetrics, "no-metrics", cfg.NoMetrics, "Disable VM resource usage collection and display in the summary")
 	rootCmd.Flags().BoolVar(&cfg.RetainVMs, "retain-vms", false, "Keep VMs running and preserve disks after execution for debugging")
 	rootCmd.Flags().BoolVar(&cfg.NoColor, "no-color", cfg.NoColor, "Disable ANSI color highlighting on job error/warning prefixes")
 	rootCmd.Flags().BoolVarP(&cfg.Verbose, "verbose", "v", false, "Enable verbose debug logging")
@@ -425,6 +427,7 @@ func runWorkflows(ctx context.Context, cfg *config.Config) error {
 				SwapSize:        cfg.SwapSize,
 				RetainVM:        cfg.RetainVMs,
 				NoColor:         cfg.NoColor,
+				NoMetrics:       cfg.NoMetrics,
 				Verbose:         cfg.Verbose,
 				GuestAgentPath:  cfg.GuestAgentPath,
 				ActionCacheDir:  cfg.ActionCacheDir,
@@ -440,7 +443,10 @@ func runWorkflows(ctx context.Context, cfg *config.Config) error {
 			AbortOnFailure: cfg.AbortOnFailure,
 			BaseContext:    baseCtx,
 		})
-		scheduler.FormatSummary(os.Stdout, wf.Name, plan, summary)
+		scheduler.FormatSummaryWithOptions(os.Stdout, wf.Name, plan, summary, scheduler.SummaryOptions{
+			ShowMetrics:    !cfg.NoMetrics,
+			MetricsPerStep: cfg.MetricsPerStep,
+		})
 		if runErr != nil {
 			return runErr
 		}
