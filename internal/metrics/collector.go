@@ -354,33 +354,54 @@ func (c *Collector) takeSample(ctx context.Context) *guestv1.ResourceUsageRespon
 	return snap
 }
 
+type metricRow struct {
+	label     string
+	raw       string
+	cols      []string
+	maxPart   string
+	totalPart string
+}
+
 // FormatSummary writes a readable multi-line VM resource usage block with indent.
+// Metric rows (Memory, Swap, Disk, CPU) are aligned by their '|' separator columns,
+// while PerCPU is intentionally left unaligned.
 func FormatSummary(w io.Writer, indent string, s *Summary) {
 	if w == nil || s == nil {
 		return
 	}
 
+	var rows []metricRow
+
 	if s.Memory.Samples > 0 {
-		fmt.Fprintf(w, "%sMemory: min %s (%.1f%%) | avg %s (%.1f%%) | max %s (%.1f%%) [total %s]\n",
-			indent,
-			FormatBytes(s.Memory.Min), s.Memory.Pct(s.Memory.Min),
-			FormatBytes(s.Memory.Avg()), s.Memory.Pct(s.Memory.Avg()),
-			FormatBytes(s.Memory.Max), s.Memory.Pct(s.Memory.Max),
-			FormatBytes(s.Memory.Total),
-		)
+		rows = append(rows, metricRow{
+			label: "Memory:",
+			cols: []string{
+				fmt.Sprintf("min %s (%.1f%%)", FormatBytes(s.Memory.Min), s.Memory.Pct(s.Memory.Min)),
+				fmt.Sprintf("avg %s (%.1f%%)", FormatBytes(s.Memory.Avg()), s.Memory.Pct(s.Memory.Avg())),
+				"",
+			},
+			maxPart:   fmt.Sprintf("max %s (%.1f%%)", FormatBytes(s.Memory.Max), s.Memory.Pct(s.Memory.Max)),
+			totalPart: fmt.Sprintf("[total %s]", FormatBytes(s.Memory.Total)),
+		})
 	}
 
 	if s.Swap.Samples > 0 {
 		if s.Swap.Total == 0 {
-			fmt.Fprintf(w, "%sSwap:   disabled (0 B)\n", indent)
+			rows = append(rows, metricRow{
+				label: "Swap:",
+				raw:   "disabled (0 B)",
+			})
 		} else {
-			fmt.Fprintf(w, "%sSwap:   min %s (%.1f%%) | avg %s (%.1f%%) | max %s (%.1f%%) [total %s]\n",
-				indent,
-				FormatBytes(s.Swap.Min), s.Swap.Pct(s.Swap.Min),
-				FormatBytes(s.Swap.Avg()), s.Swap.Pct(s.Swap.Avg()),
-				FormatBytes(s.Swap.Max), s.Swap.Pct(s.Swap.Max),
-				FormatBytes(s.Swap.Total),
-			)
+			rows = append(rows, metricRow{
+				label: "Swap:",
+				cols: []string{
+					fmt.Sprintf("min %s (%.1f%%)", FormatBytes(s.Swap.Min), s.Swap.Pct(s.Swap.Min)),
+					fmt.Sprintf("avg %s (%.1f%%)", FormatBytes(s.Swap.Avg()), s.Swap.Pct(s.Swap.Avg())),
+					"",
+				},
+				maxPart:   fmt.Sprintf("max %s (%.1f%%)", FormatBytes(s.Swap.Max), s.Swap.Pct(s.Swap.Max)),
+				totalPart: fmt.Sprintf("[total %s]", FormatBytes(s.Swap.Total)),
+			})
 		}
 	}
 
@@ -392,16 +413,21 @@ func FormatSummary(w io.Writer, indent string, s *Summary) {
 			deltaSign = "-"
 			absDelta = uint64(-delta)
 		}
-		fmt.Fprintf(w, "%sDisk:   min %s (%.1f%%) | avg %s (%.1f%%) | max %s (%.1f%%) [total %s] | before %s -> after %s (%s%s)\n",
-			indent,
-			FormatBytes(s.Disk.Min), s.Disk.Pct(s.Disk.Min),
-			FormatBytes(s.Disk.Avg()), s.Disk.Pct(s.Disk.Avg()),
-			FormatBytes(s.Disk.Max), s.Disk.Pct(s.Disk.Max),
-			FormatBytes(s.Disk.Total),
-			FormatBytes(s.DiskBeforeBytes),
-			FormatBytes(s.DiskAfterBytes),
-			deltaSign, FormatBytes(absDelta),
-		)
+		rows = append(rows, metricRow{
+			label: "Disk:",
+			cols: []string{
+				fmt.Sprintf("min %s (%.1f%%)", FormatBytes(s.Disk.Min), s.Disk.Pct(s.Disk.Min)),
+				fmt.Sprintf("avg %s (%.1f%%)", FormatBytes(s.Disk.Avg()), s.Disk.Pct(s.Disk.Avg())),
+				"",
+				fmt.Sprintf("before %s -> after %s (%s%s)",
+					FormatBytes(s.DiskBeforeBytes),
+					FormatBytes(s.DiskAfterBytes),
+					deltaSign, FormatBytes(absDelta),
+				),
+			},
+			maxPart:   fmt.Sprintf("max %s (%.1f%%)", FormatBytes(s.Disk.Max), s.Disk.Pct(s.Disk.Max)),
+			totalPart: fmt.Sprintf("[total %s]", FormatBytes(s.Disk.Total)),
+		})
 	}
 
 	if s.CPUAll.Samples > 0 || s.HasCPUBefore {
@@ -414,23 +440,79 @@ func FormatSummary(w io.Writer, indent string, s *Summary) {
 		if vcpuCount > 0 {
 			totalLabel = fmt.Sprintf("%d vCPUs = 100%%", vcpuCount)
 		}
-		fmt.Fprintf(w, "%sCPU:    before %s | all min %.1f%% | avg %.1f%% | max %.1f%% [%s]\n",
-			indent, beforeStr, s.CPUAll.Min, s.CPUAll.Avg(), s.CPUAll.Max, totalLabel,
-		)
+		rows = append(rows, metricRow{
+			label: "CPU:",
+			cols: []string{
+				fmt.Sprintf("min %.1f%%", s.CPUAll.Min),
+				fmt.Sprintf("avg %.1f%%", s.CPUAll.Avg()),
+				"",
+				fmt.Sprintf("before %s", beforeStr),
+			},
+			maxPart:   fmt.Sprintf("max %.1f%%", s.CPUAll.Max),
+			totalPart: fmt.Sprintf("[%s]", totalLabel),
+		})
+	}
 
-		if len(s.PerCPU) > 0 {
-			ids := make([]uint32, 0, len(s.PerCPU))
-			for id := range s.PerCPU {
-				ids = append(ids, id)
-			}
-			sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
-			parts := make([]string, 0, len(ids))
-			for _, id := range ids {
-				r := s.PerCPU[id]
-				parts = append(parts, fmt.Sprintf("vCPU%d %.1f/%.1f/%.1f%%", id, r.Min, r.Avg(), r.Max))
-			}
-			fmt.Fprintf(w, "%sPerCPU: %s (min/avg/max)\n", indent, strings.Join(parts, " | "))
+	// Align [total ...] / [N vCPUs = 100%] inside column 2 across all rows.
+	maxPartWidth := 0
+	for _, r := range rows {
+		if r.raw == "" && r.totalPart != "" && len(r.maxPart) > maxPartWidth {
+			maxPartWidth = len(r.maxPart)
 		}
+	}
+	for i := range rows {
+		if rows[i].raw == "" && rows[i].totalPart != "" && len(rows[i].cols) >= 3 {
+			rows[i].cols[2] = fmt.Sprintf("%-*s %s", maxPartWidth, rows[i].maxPart, rows[i].totalPart)
+		}
+	}
+
+	// Compute per-column max widths for '|' separator alignment.
+	var colWidths []int
+	for _, r := range rows {
+		if r.raw != "" {
+			continue
+		}
+		for j, col := range r.cols {
+			for len(colWidths) <= j {
+				colWidths = append(colWidths, 0)
+			}
+			if len(col) > colWidths[j] {
+				colWidths[j] = len(col)
+			}
+		}
+	}
+
+	for _, r := range rows {
+		if r.raw != "" {
+			fmt.Fprintf(w, "%s%-7s %s\n", indent, r.label, r.raw)
+			continue
+		}
+		var b strings.Builder
+		for j, col := range r.cols {
+			if j > 0 {
+				b.WriteString(" | ")
+			}
+			if j < len(r.cols)-1 {
+				fmt.Fprintf(&b, "%-*s", colWidths[j], col)
+			} else {
+				b.WriteString(col)
+			}
+		}
+		fmt.Fprintf(w, "%s%-7s %s\n", indent, r.label, b.String())
+	}
+
+	if (s.CPUAll.Samples > 0 || s.HasCPUBefore) && len(s.PerCPU) > 0 {
+		ids := make([]uint32, 0, len(s.PerCPU))
+		for id := range s.PerCPU {
+			ids = append(ids, id)
+		}
+		sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+		parts := make([]string, 0, len(ids))
+		for _, id := range ids {
+			r := s.PerCPU[id]
+			parts = append(parts, fmt.Sprintf("vCPU%d %.1f/%.1f/%.1f%%", id, r.Min, r.Avg(), r.Max))
+		}
+		fmt.Fprintf(w, "%s%-7s %s (min/avg/max)\n", indent, "PerCPU:", strings.Join(parts, " | "))
 	}
 }
 
