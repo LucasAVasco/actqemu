@@ -74,8 +74,10 @@ func TestCreateSeedISO(t *testing.T) {
 	}
 
 	userData := cloudinit.BuildUserData(cloudinit.SeedConfig{InstanceID: "vm-1", VsockPort: 50051})
-	if !strings.Contains(userData, "/opt/hostedtoolcache") {
-		t.Errorf("expected cloud-init user-data to provision /opt/hostedtoolcache")
+	for _, needle := range []string{"/opt/hostedtoolcache", "OOMScoreAdjust=-500", "ManagedOOMPreference=omit", "/swapfile"} {
+		if !strings.Contains(userData, needle) {
+			t.Errorf("expected cloud-init user-data to contain %q", needle)
+		}
 	}
 }
 

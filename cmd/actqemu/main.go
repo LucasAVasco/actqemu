@@ -121,7 +121,7 @@ func execute() error {
 	rootCmd.Flags().StringArrayVar(&varFlags, "var", nil, "Provide workflow variable as KEY=VALUE")
 	rootCmd.Flags().BoolVar(&cfg.ListOnly, "list", false, "List discovered workflows and jobs without running")
 	rootCmd.Flags().IntVar(&cfg.CPUs, "cpus", cfg.CPUs, "Number of vCPUs allocated per VM")
-	rootCmd.Flags().StringVar(&memoryStr, "memory", "2G", "Memory allocated per VM (e.g. 2G, 4096M)")
+	rootCmd.Flags().StringVar(&memoryStr, "memory", "4G", "Memory allocated per VM (e.g. 2G, 4096M)")
 	rootCmd.Flags().IntVar(&cfg.MaxParallel, "max-parallel", cfg.MaxParallel, "Maximum number of concurrent job VMs")
 	rootCmd.Flags().BoolVar(&cfg.RetainVMs, "retain-vms", false, "Keep VMs running and preserve disks after execution for debugging")
 	rootCmd.Flags().BoolVarP(&cfg.Verbose, "verbose", "v", false, "Enable verbose debug logging")

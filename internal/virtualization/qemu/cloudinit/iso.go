@@ -58,6 +58,8 @@ write_files:
       Type=simple
       User=runner
       Group=runner
+      OOMScoreAdjust=-500
+      ManagedOOMPreference=omit
       ExecStart=/usr/local/bin/actqemu-guest-agent --vsock-port %d --allowed-roots /home/runner,/tmp/actqemu --default-root /home/runner/work
       Restart=always
       RestartSec=1
@@ -68,6 +70,13 @@ write_files:
 runcmd:
   - mkdir -p /home/runner/work /tmp/actqemu /opt/hostedtoolcache /mnt/cidata
   - chown -R runner:runner /home/runner/work /tmp/actqemu /opt/hostedtoolcache
+  - |
+    if ! swapon --show | grep -q .; then
+      fallocate -l 2G /swapfile 2>/dev/null || dd if=/dev/zero of=/swapfile bs=1M count=2048 status=none
+      chmod 600 /swapfile
+      mkswap /swapfile >/dev/null
+      swapon /swapfile
+    fi
   - |
     set -e
     DEV="$(blkid -t LABEL=CIDATA -o device || blkid -t LABEL=cidata -o device || true)"

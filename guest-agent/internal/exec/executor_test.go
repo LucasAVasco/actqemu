@@ -54,10 +54,14 @@ func TestExecuteStreamsOutputAndExitCode(t *testing.T) {
 func TestExecuteTerminate(t *testing.T) {
 	ex := NewExecutor()
 	started := make(chan struct{})
-	done := make(chan int32, 1)
+	type exitInfo struct {
+		code int32
+		err  string
+	}
+	done := make(chan exitInfo, 1)
 
 	go func() {
-		var code int32
+		var info exitInfo
 		_ = ex.Execute(context.Background(), &guestv1.ExecuteRequest{
 			ExecutionId: "sleep-1",
 			Executable:  "sleep",
@@ -67,11 +71,12 @@ func TestExecuteTerminate(t *testing.T) {
 			case *guestv1.ExecuteResponse_Started:
 				close(started)
 			case *guestv1.ExecuteResponse_Exited:
-				code = ev.Exited.GetExitCode()
+				info.code = ev.Exited.GetExitCode()
+				info.err = ev.Exited.GetError()
 			}
 			return nil
 		})
-		done <- code
+		done <- info
 	}()
 
 	<-started
@@ -81,9 +86,12 @@ func TestExecuteTerminate(t *testing.T) {
 	}
 
 	select {
-	case code := <-done:
-		if code == 0 {
-			t.Errorf("expected non-zero exit code after kill, got 0")
+	case info := <-done:
+		if info.code != 137 {
+			t.Errorf("expected exit code 137 (128+SIGKILL), got %d", info.code)
+		}
+		if !strings.Contains(info.err, "terminated by signal") {
+			t.Errorf("expected signal error message, got %q", info.err)
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("timed out waiting for terminated process to exit")

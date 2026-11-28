@@ -2,6 +2,7 @@ package job
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"path/filepath"
@@ -100,8 +101,22 @@ func runBuiltinAction(
 		}
 		patterns := splitLines(with["path"])
 		retention, _ := strconv.Atoi(with["retention-days"])
+		ifNoFiles := strings.ToLower(strings.TrimSpace(with["if-no-files-found"]))
+		if ifNoFiles == "" {
+			ifNoFiles = "warn"
+		}
 		info, err := artStore.Upload(ctx, client, guestWorkspace, name, patterns, retention)
 		if err != nil {
+			if errors.Is(err, artifacts.ErrNoFilesMatched) && ifNoFiles != "error" {
+				if ifNoFiles != "ignore" {
+					fmt.Fprintf(out, "[warning] No files were found with the provided path for artifact %q; skipping upload\n", name)
+				}
+				res.Status = stepexec.StatusSuccess
+				res.Outcome = stepexec.StatusSuccess
+				res.Conclusion = stepexec.StatusSuccess
+				res.Duration = time.Since(start)
+				return res, nil, nil
+			}
 			res.Err = err
 			return res, nil, err
 		}

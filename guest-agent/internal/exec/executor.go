@@ -190,7 +190,13 @@ func (e *Executor) Execute(ctx context.Context, req *guestv1.ExecuteRequest, sen
 	if waitErr != nil {
 		var exitErr *osexec.ExitError
 		if errors.As(waitErr, &exitErr) {
-			exitCode = int32(exitErr.ExitCode())
+			if ws, ok := exitErr.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
+				sig := ws.Signal()
+				exitCode = 128 + int32(sig)
+				errMsg = fmt.Sprintf("terminated by signal %s (possible out-of-memory — try increasing --memory)", sig)
+			} else {
+				exitCode = int32(exitErr.ExitCode())
+			}
 		} else {
 			exitCode = -1
 			errMsg = waitErr.Error()

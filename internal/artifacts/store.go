@@ -21,6 +21,9 @@ import (
 
 const transferChunkSize = 256 * 1024
 
+// ErrNoFilesMatched is returned by Upload when no files match the provided patterns.
+var ErrNoFilesMatched = errors.New("no files matched artifact path patterns")
+
 // ArtifactInfo holds metadata for a locally stored workflow artifact.
 type ArtifactInfo struct {
 	Name          string    `json:"name"`
@@ -78,7 +81,7 @@ func (s *Store) Upload(ctx context.Context, client guestclient.Client, guestWork
 		}
 		script.WriteString(fmt.Sprintf("for f in %s; do\n  if [ -e \"$f\" ]; then MATCHES+=(\"$f\"); fi\ndone\n", p))
 	}
-	script.WriteString("if [ ${#MATCHES[@]} -eq 0 ]; then\n  echo 'no files matched artifact path patterns' >&2\n  exit 1\nfi\n")
+	script.WriteString("if [ ${#MATCHES[@]} -eq 0 ]; then\n  echo 'no files matched artifact path patterns' >&2\n  exit 3\nfi\n")
 	script.WriteString(fmt.Sprintf("tar -czf %q \"${MATCHES[@]}\"\n", guestTar))
 
 	var stderr bytes.Buffer
@@ -91,6 +94,9 @@ func (s *Store) Upload(ctx context.Context, client guestclient.Client, guestWork
 	})
 	if err != nil {
 		return nil, fmt.Errorf("packing artifact %q in guest: %w", name, err)
+	}
+	if res.ExitCode == 3 {
+		return nil, ErrNoFilesMatched
 	}
 	if res.ExitCode != 0 {
 		return nil, fmt.Errorf("packing artifact %q failed (exit %d): %s", name, res.ExitCode, strings.TrimSpace(stderr.String()))

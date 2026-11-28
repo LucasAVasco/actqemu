@@ -68,7 +68,7 @@ func Default() (*Config, error) {
 		Secrets:         make(map[string]string),
 		Vars:            make(map[string]string),
 		CPUs:            2,
-		MemoryMB:        2048,
+		MemoryMB:        4096,
 		MaxParallel:     2,
 		BootTimeout:     3 * time.Minute,
 		ImageCacheDir:   filepath.Join(cacheBase, "actqemu", "images"),

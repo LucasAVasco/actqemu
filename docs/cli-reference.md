@@ -20,7 +20,7 @@ If `[event]` is omitted, `push` is used by default.
 | `--var <KEY=VAL>` | | `[]` | Provide workflow variable (`${{ vars.* }}`, repeatable) |
 | `--list` | | `false` | List discovered workflows, jobs, runners, and triggers |
 | `--cpus <n>` | | `2` | Number of vCPUs allocated per job VM |
-| `--memory <size>` | | `2G` | Memory allocated per job VM (e.g. `1536M`, `2G`, `4G`) |
+| `--memory <size>` | | `4G` | Memory allocated per job VM (e.g. `2G`, `4G`, `8192M`) |
 | `--max-parallel <n>` | | `2` | Maximum number of concurrent job VMs |
 | `--retain-vms` | | `false` | Keep VMs running and preserve disks after execution for debugging |
 | `--verbose` | `-v` | `false` | Enable debug logging and `::debug::` workflow commands |

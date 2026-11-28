@@ -2,6 +2,7 @@ package artifacts
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	guestclient "github.com/LucasAVAsco/actqemu/internal/guest/client"
@@ -9,7 +10,8 @@ import (
 )
 
 type fakeGuest struct {
-	files map[string][]byte
+	files    map[string][]byte
+	exitCode int32
 }
 
 func (f *fakeGuest) WaitReady(context.Context) (*guestv1.SystemInfoResponse, error) { return nil, nil }
@@ -21,6 +23,9 @@ func (f *fakeGuest) Terminate(context.Context, string, bool) (*guestv1.Terminate
 }
 func (f *fakeGuest) Close() error { return nil }
 func (f *fakeGuest) Execute(_ context.Context, opts guestclient.ExecOptions) (*guestclient.ExecResult, error) {
+	if f.exitCode != 0 {
+		return &guestclient.ExecResult{PID: 1, ExitCode: f.exitCode}, nil
+	}
 	// Simulate tar creation on pack.
 	if opts.ExecutionID != "" && len(opts.ExecutionID) > 14 && opts.ExecutionID[:14] == "artifact-pack-" {
 		safeID := opts.ExecutionID[14:]
@@ -84,5 +89,11 @@ func TestStoreUploadDownloadListDelete(t *testing.T) {
 	}
 	if _, err := store.Get("dist-bin"); err == nil {
 		t.Error("expected Get after Delete to fail")
+	}
+
+	// Verify ErrNoFilesMatched when guest pack returns exit code 3.
+	fgEmpty := &fakeGuest{files: make(map[string][]byte), exitCode: 3}
+	if _, err := store.Upload(context.Background(), fgEmpty, "/home/runner/work/repo", "empty", []string{"missing/*"}, 0); !errors.Is(err, ErrNoFilesMatched) {
+		t.Errorf("expected ErrNoFilesMatched, got %v", err)
 	}
 }
