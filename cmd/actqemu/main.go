@@ -23,6 +23,7 @@ import (
 	exprctx "github.com/LucasAVAsco/actqemu/internal/expression/context"
 	"github.com/LucasAVAsco/actqemu/internal/expression/evaluator"
 	"github.com/LucasAVAsco/actqemu/internal/logging"
+	"github.com/LucasAVAsco/actqemu/internal/runner/commands"
 	"github.com/LucasAVAsco/actqemu/internal/runner/environment"
 	jobexec "github.com/LucasAVAsco/actqemu/internal/runner/job"
 	"github.com/LucasAVAsco/actqemu/internal/virtualization/qemu"
@@ -64,6 +65,7 @@ func execute() error {
 		memoryStr   string
 		diskStr     string
 		swapStr     string
+		cacheMaxStr string
 		cpusFlag    int
 		maxParFlag  int
 		abortFlag   bool
@@ -79,6 +81,7 @@ func execute() error {
 		agentFlag   string
 		secretFlags []string
 		secretFile  string
+		sopsFiles   []string
 		varFlags    []string
 	)
 
@@ -133,6 +136,13 @@ func execute() error {
 				}
 				cfg.SwapSize = norm
 			}
+			if f.Changed("cache-max-size") {
+				norm, _, err := config.ParseSizeMB(cacheMaxStr, true)
+				if err != nil {
+					return fmt.Errorf("invalid --cache-max-size: %w", err)
+				}
+				cfg.CacheMaxSize = norm
+			}
 			if f.Changed("max-parallel") {
 				cfg.MaxParallel = maxParFlag
 			}
@@ -170,8 +180,24 @@ func execute() error {
 					cfg.Secrets[k] = v
 				}
 			}
+			allSOPSFiles := append(append([]string(nil), cfg.SOPSFiles...), sopsFiles...)
+			for _, sf := range allSOPSFiles {
+				sopsPath := sf
+				if !filepath.IsAbs(sopsPath) {
+					sopsPath = filepath.Join(cfg.WorkDir, sopsPath)
+				}
+				sopsSecrets, err := config.LoadSOPSFile(cmd.Context(), sopsPath)
+				if err != nil {
+					return err
+				}
+				for k, v := range sopsSecrets {
+					cfg.Secrets[k] = v
+				}
+			}
 			if len(secretFlags) > 0 {
-				cliSecrets, err := config.ParseKeyValuePairs(secretFlags)
+				cliSecrets, err := config.ResolveSecretFlags(secretFlags, cfg.Secrets, func(key string) (string, error) {
+					return config.PromptSecretTTY(key, os.Stdin, os.Stderr)
+				})
 				if err != nil {
 					return err
 				}
@@ -188,7 +214,14 @@ func execute() error {
 					cfg.Vars[k] = v
 				}
 			}
-			return runWorkflows(cmd.Context(), cfg)
+			if err := runWorkflows(cmd.Context(), cfg); err != nil {
+				masker := commands.NewMasker()
+				for _, v := range cfg.Secrets {
+					masker.Add(v)
+				}
+				return fmt.Errorf("%s", masker.Mask(err.Error()))
+			}
+			return nil
 		},
 	}
 
@@ -196,14 +229,16 @@ func execute() error {
 	rootCmd.Flags().StringVarP(&wfFlag, "workflows", "W", "", "Path to workflow file or directory (default .github/workflows)")
 	rootCmd.Flags().StringVarP(&jobFlag, "job", "j", "", "Run only the specified job ID (and its dependencies)")
 	rootCmd.Flags().StringVarP(&eventFlag, "eventpath", "e", "", "Path to JSON event payload file")
-	rootCmd.Flags().StringArrayVarP(&secretFlags, "secret", "s", nil, "Provide secret as KEY=VALUE (or KEY to read from env)")
+	rootCmd.Flags().StringArrayVarP(&secretFlags, "secret", "s", nil, "Provide secret as KEY=VALUE (or KEY to read from env, SOPS/secret files, or interactive prompt)")
 	rootCmd.Flags().StringVar(&secretFile, "secret-file", "", "Load secrets from a dotenv-style file")
+	rootCmd.Flags().StringArrayVar(&sopsFiles, "sops-file", nil, "Decrypt secrets in-memory from a SOPS-encrypted YAML/JSON/dotenv file (repeatable)")
 	rootCmd.Flags().StringArrayVar(&varFlags, "var", nil, "Provide workflow variable as KEY=VALUE")
 	rootCmd.Flags().BoolVar(&cfg.ListOnly, "list", false, "List discovered workflows and jobs without running")
 	rootCmd.Flags().IntVar(&cpusFlag, "cpus", cfg.CPUs, "Number of vCPUs allocated per VM")
 	rootCmd.Flags().StringVar(&memoryStr, "memory", "4G", "Memory allocated per VM (e.g. 2G, 4096M)")
 	rootCmd.Flags().StringVar(&diskStr, "disk-size", cfg.DiskSize, "Disk size allocated per VM (e.g. 20G, 40G)")
 	rootCmd.Flags().StringVar(&swapStr, "swap-size", cfg.SwapSize, "Swap size allocated per VM (e.g. 2G, 4G, or 0 to disable)")
+	rootCmd.Flags().StringVar(&cacheMaxStr, "cache-max-size", cfg.CacheMaxSize, "Maximum size per HTTP cache entry (e.g. 2G, 512M, or 0 for unlimited)")
 	rootCmd.Flags().IntVar(&maxParFlag, "max-parallel", cfg.MaxParallel, "Maximum number of concurrent job VMs")
 	rootCmd.Flags().BoolVar(&abortFlag, "abort-on-failure", cfg.AbortOnFailure, "Abort all running jobs and skip queued jobs on the first failure")
 	rootCmd.Flags().BoolVar(&perStepFlag, "metrics-per-step", cfg.MetricsPerStep, "Show VM resource usage metrics per step in addition to per job")
@@ -480,9 +515,15 @@ func runWorkflows(ctx context.Context, cfg *config.Config) error {
 		ranAny = true
 		warnUnpreparedImages(os.Stderr, backend.ImageManager(), plan)
 		runArtStore := artifacts.NewStore(filepath.Join(cfg.ArtifactDir, fmt.Sprintf("run-%d", time.Now().UnixNano())))
-		localCacheStore := cache.NewStore(cfg.CacheDir)
+		localCacheStore := cache.NewScopedStore(cfg.CacheDir, cfg.WorkDir)
+		var maxCacheBytes int64 = cache.DefaultMaxEntryBytes
+		if cfg.CacheMaxSize != "" {
+			if _, mb, pErr := config.ParseSizeMB(cfg.CacheMaxSize, true); pErr == nil {
+				maxCacheBytes = int64(mb) * 1024 * 1024
+			}
+		}
 		var cacheServerURL, cacheServerToken string
-		if cacheSrv, cErr := cache.NewServer(localCacheStore); cErr != nil {
+		if cacheSrv, cErr := cache.NewServerWithOptions(localCacheStore, cache.ServerOptions{MaxEntryBytes: maxCacheBytes}); cErr != nil {
 			logger.Warn("failed starting local cache HTTP server; JS action caching will be unavailable", "error", cErr)
 		} else {
 			defer cacheSrv.Close()

@@ -3,6 +3,7 @@ package cache
 import (
 	"context"
 	"crypto/rand"
+	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"encoding/xml"
@@ -23,22 +24,35 @@ import (
 // qemuUserHostIP is the host loopback address exposed to QEMU guests under `-netdev user`.
 const qemuUserHostIP = "10.0.2.2"
 
+// DefaultMaxEntryBytes is the default maximum size of a single cached archive (2 GiB).
+const DefaultMaxEntryBytes int64 = 2 * 1024 * 1024 * 1024
+
+// ServerOptions configures the local HTTP cache server.
+type ServerOptions struct {
+	// MaxEntryBytes limits the maximum size of any single cache entry upload.
+	// A negative value uses DefaultMaxEntryBytes; 0 disables the limit.
+	MaxEntryBytes int64
+}
+
 type uploadSession struct {
-	id       string
-	key      string
-	version  string
-	filePath string
-	blocks   map[string]string
+	id         string
+	key        string
+	version    string
+	filePath   string
+	blocks     map[string]string
+	blockBytes int64
+	totalBytes int64
 }
 
 // Server exposes a local GitHub Actions Cache HTTP service (supporting both legacy REST v1
 // and Twirp v2 + Azure Blob block uploads) backed by Store. It binds strictly to 127.0.0.1.
 type Server struct {
-	store    *Store
-	token    string
-	listener net.Listener
-	httpSrv  *http.Server
-	tempDir  string
+	store         *Store
+	token         string
+	maxEntryBytes int64
+	listener      net.Listener
+	httpSrv       *http.Server
+	tempDir       string
 
 	mu         sync.Mutex
 	nextID     int64
@@ -46,10 +60,19 @@ type Server struct {
 	v2ByKeyVer map[string]string
 }
 
-// NewServer starts a local HTTP cache server on an ephemeral loopback port.
+// NewServer starts a local HTTP cache server on an ephemeral loopback port with DefaultMaxEntryBytes.
 func NewServer(store *Store) (*Server, error) {
+	return NewServerWithOptions(store, ServerOptions{MaxEntryBytes: DefaultMaxEntryBytes})
+}
+
+// NewServerWithOptions starts a local HTTP cache server with custom options.
+func NewServerWithOptions(store *Store, opts ServerOptions) (*Server, error) {
 	if store == nil {
 		return nil, fmt.Errorf("cache store must not be nil")
+	}
+	maxBytes := opts.MaxEntryBytes
+	if maxBytes < 0 {
+		maxBytes = DefaultMaxEntryBytes
 	}
 
 	var tokBytes [16]byte
@@ -62,6 +85,7 @@ func NewServer(store *Store) (*Server, error) {
 	if err != nil {
 		return nil, fmt.Errorf("creating cache server temp dir: %w", err)
 	}
+	_ = os.Chmod(tempDir, 0o700)
 
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -70,12 +94,13 @@ func NewServer(store *Store) (*Server, error) {
 	}
 
 	s := &Server{
-		store:      store,
-		token:      token,
-		listener:   ln,
-		tempDir:    tempDir,
-		sessions:   make(map[string]*uploadSession),
-		v2ByKeyVer: make(map[string]string),
+		store:         store,
+		token:         token,
+		maxEntryBytes: maxBytes,
+		listener:      ln,
+		tempDir:       tempDir,
+		sessions:      make(map[string]*uploadSession),
+		v2ByKeyVer:    make(map[string]string),
 	}
 
 	mux := http.NewServeMux()
@@ -137,14 +162,16 @@ func (s *Server) checkBearer(r *http.Request) bool {
 	if !strings.HasPrefix(auth, "Bearer ") {
 		return false
 	}
-	return strings.TrimSpace(strings.TrimPrefix(auth, "Bearer ")) == s.token
+	got := strings.TrimSpace(strings.TrimPrefix(auth, "Bearer "))
+	return subtle.ConstantTimeCompare([]byte(got), []byte(s.token)) == 1
 }
 
 func (s *Server) checkSigned(r *http.Request) bool {
 	if s.checkBearer(r) {
 		return true
 	}
-	return r.URL.Query().Get("sig") == s.token
+	got := r.URL.Query().Get("sig")
+	return subtle.ConstantTimeCompare([]byte(got), []byte(s.token)) == 1
 }
 
 func (s *Server) newSessionLocked(key, version string) *uploadSession {
@@ -270,30 +297,58 @@ func (s *Server) handleV1UploadOrCommit(w http.ResponseWriter, r *http.Request) 
 		}
 
 		offset, hasRange := parseContentRangeStart(r.Header.Get("Content-Range"))
-		f, err := os.OpenFile(sess.filePath, os.O_CREATE|os.O_WRONLY, 0o644)
+		if s.maxEntryBytes > 0 && hasRange && offset >= s.maxEntryBytes {
+			http.Error(w, "cache entry exceeds maximum allowed size", http.StatusRequestEntityTooLarge)
+			return
+		}
+		f, err := os.OpenFile(sess.filePath, os.O_CREATE|os.O_WRONLY, 0o600)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
+		var startPos int64
 		if hasRange {
+			startPos = offset
 			if _, err := f.Seek(offset, io.SeekStart); err != nil {
 				_ = f.Close()
 				http.Error(w, err.Error(), http.StatusInternalServerError)
 				return
 			}
 		} else {
-			if _, err := f.Seek(0, io.SeekEnd); err != nil {
+			pos, err := f.Seek(0, io.SeekEnd)
+			if err != nil {
 				_ = f.Close()
 				http.Error(w, err.Error(), http.StatusInternalServerError)
 				return
 			}
+			startPos = pos
 		}
-		_, copyErr := io.Copy(f, r.Body)
+		var reader io.Reader = r.Body
+		var allowed int64
+		if s.maxEntryBytes > 0 {
+			allowed = s.maxEntryBytes - startPos
+			if allowed <= 0 {
+				_ = f.Close()
+				http.Error(w, "cache entry exceeds maximum allowed size", http.StatusRequestEntityTooLarge)
+				return
+			}
+			reader = io.LimitReader(r.Body, allowed+1)
+		}
+		n, copyErr := io.Copy(f, reader)
 		closeErr := f.Close()
 		if copyErr != nil || closeErr != nil {
 			http.Error(w, "writing chunk failed", http.StatusInternalServerError)
 			return
 		}
+		if s.maxEntryBytes > 0 && n > allowed {
+			http.Error(w, "cache entry exceeds maximum allowed size", http.StatusRequestEntityTooLarge)
+			return
+		}
+		s.mu.Lock()
+		if startPos+n > sess.totalBytes {
+			sess.totalBytes = startPos + n
+		}
+		s.mu.Unlock()
 		w.WriteHeader(http.StatusNoContent)
 
 	case http.MethodPost:
@@ -463,15 +518,24 @@ func (s *Server) handleBlobUpload(w http.ResponseWriter, r *http.Request) {
 	switch comp {
 	case "":
 		// Single-shot PUT upload.
-		f, err := os.OpenFile(sess.filePath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+		f, err := os.OpenFile(sess.filePath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
-		_, copyErr := io.Copy(f, r.Body)
+		var reader io.Reader = r.Body
+		if s.maxEntryBytes > 0 {
+			reader = io.LimitReader(r.Body, s.maxEntryBytes+1)
+		}
+		n, copyErr := io.Copy(f, reader)
 		closeErr := f.Close()
 		if copyErr != nil || closeErr != nil {
 			http.Error(w, "upload failed", http.StatusInternalServerError)
+			return
+		}
+		if s.maxEntryBytes > 0 && n > s.maxEntryBytes {
+			_ = os.Remove(sess.filePath)
+			http.Error(w, "cache entry exceeds maximum allowed size", http.StatusRequestEntityTooLarge)
 			return
 		}
 		writeAzureCreated(w, id)
@@ -482,21 +546,40 @@ func (s *Server) handleBlobUpload(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "missing blockid", http.StatusBadRequest)
 			return
 		}
+		s.mu.Lock()
+		curBlockBytes := sess.blockBytes
+		s.mu.Unlock()
+		if s.maxEntryBytes > 0 && curBlockBytes >= s.maxEntryBytes {
+			http.Error(w, "cache entry exceeds maximum allowed size", http.StatusRequestEntityTooLarge)
+			return
+		}
 		blockPath := filepath.Join(s.tempDir, fmt.Sprintf("block-%s-%s.bin", id, hashKey(blockID)))
-		f, err := os.OpenFile(blockPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+		f, err := os.OpenFile(blockPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
-		_, copyErr := io.Copy(f, r.Body)
+		var reader io.Reader = r.Body
+		var allowed int64
+		if s.maxEntryBytes > 0 {
+			allowed = s.maxEntryBytes - curBlockBytes
+			reader = io.LimitReader(r.Body, allowed+1)
+		}
+		n, copyErr := io.Copy(f, reader)
 		closeErr := f.Close()
 		if copyErr != nil || closeErr != nil {
 			_ = os.Remove(blockPath)
 			http.Error(w, "block upload failed", http.StatusInternalServerError)
 			return
 		}
+		if s.maxEntryBytes > 0 && n > allowed {
+			_ = os.Remove(blockPath)
+			http.Error(w, "cache entry exceeds maximum allowed size", http.StatusRequestEntityTooLarge)
+			return
+		}
 		s.mu.Lock()
 		sess.blocks[blockID] = blockPath
+		sess.blockBytes += n
 		s.mu.Unlock()
 		writeAzureCreated(w, id)
 
@@ -506,7 +589,7 @@ func (s *Server) handleBlobUpload(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, fmt.Sprintf("invalid blocklist XML: %v", err), http.StatusBadRequest)
 			return
 		}
-		out, err := os.OpenFile(sess.filePath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+		out, err := os.OpenFile(sess.filePath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
@@ -525,6 +608,7 @@ func (s *Server) handleBlobUpload(w http.ResponseWriter, r *http.Request) {
 		}
 		s.mu.Unlock()
 
+		var written int64
 		for _, bp := range paths {
 			bf, err := os.Open(bp)
 			if err != nil {
@@ -532,11 +616,18 @@ func (s *Server) handleBlobUpload(w http.ResponseWriter, r *http.Request) {
 				http.Error(w, err.Error(), http.StatusInternalServerError)
 				return
 			}
-			_, copyErr := io.Copy(out, bf)
+			n, copyErr := io.Copy(out, bf)
 			_ = bf.Close()
 			if copyErr != nil {
 				_ = out.Close()
 				http.Error(w, copyErr.Error(), http.StatusInternalServerError)
+				return
+			}
+			written += n
+			if s.maxEntryBytes > 0 && written > s.maxEntryBytes {
+				_ = out.Close()
+				_ = os.Remove(sess.filePath)
+				http.Error(w, "cache entry exceeds maximum allowed size", http.StatusRequestEntityTooLarge)
 				return
 			}
 		}

@@ -41,6 +41,16 @@ func NewStore(rootDir string) *Store {
 	return &Store{RootDir: rootDir}
 }
 
+// NewScopedStore creates a per-repository Cache Store under rootDir so untrusted
+// repositories cannot read or poison caches belonging to other repositories.
+func NewScopedStore(rootDir, repoPath string) *Store {
+	scope := repoPath
+	if abs, err := filepath.Abs(repoPath); err == nil {
+		scope = abs
+	}
+	return &Store{RootDir: filepath.Join(rootDir, "repo-"+hashKey(scope))}
+}
+
 // Lookup searches for an exact match on key, then falls back to prefix matching
 // each prefix in restoreKeys in order (selecting the most recently created entry).
 // Returns (entry, exactHit, found).
@@ -89,7 +99,7 @@ func (s *Store) PutFile(key, version, srcPath string) (*Entry, error) {
 	if strings.TrimSpace(key) == "" {
 		return nil, fmt.Errorf("cache key must not be empty")
 	}
-	if err := os.MkdirAll(s.RootDir, 0o755); err != nil {
+	if err := os.MkdirAll(s.RootDir, 0o700); err != nil {
 		return nil, fmt.Errorf("creating cache store dir: %w", err)
 	}
 
@@ -101,6 +111,7 @@ func (s *Store) PutFile(key, version, srcPath string) (*Entry, error) {
 		return nil, err
 	}
 	tmpPath := tmpFile.Name()
+	_ = tmpFile.Chmod(0o600)
 
 	src, err := os.Open(srcPath)
 	if err != nil {
@@ -136,7 +147,7 @@ func (s *Store) PutFile(key, version, srcPath string) (*Entry, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := os.WriteFile(filepath.Join(s.RootDir, h+".meta.json"), metaBytes, 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(s.RootDir, h+".meta.json"), metaBytes, 0o600); err != nil {
 		return nil, err
 	}
 	return entry, nil
@@ -172,34 +183,43 @@ func (s *Store) Save(ctx context.Context, client guestclient.Client, guestWorksp
 	if len(paths) == 0 {
 		return nil, fmt.Errorf("at least one cache path is required")
 	}
-	if err := os.MkdirAll(s.RootDir, 0o755); err != nil {
+	if err := os.MkdirAll(s.RootDir, 0o700); err != nil {
 		return nil, fmt.Errorf("creating cache store dir: %w", err)
 	}
 
 	h := hashKey(key)
 	guestTar := fmt.Sprintf("/tmp/actqemu/cache-save-%s.tar.gz", h)
 
-	var script bytes.Buffer
-	script.WriteString("set -e\nMATCHES=()\n")
+	// Pass cache paths as positional arguments to avoid shell injection.
+	script := `set -e
+GUEST_TAR="$1"
+shift
+MATCHES=()
+for p in "$@"; do
+  case "$p" in
+    "~/"*) p="$HOME/${p#~/}" ;;
+  esac
+  if [ -e "$p" ]; then MATCHES+=("$p"); fi
+done
+if [ ${#MATCHES[@]} -eq 0 ]; then
+  echo 'no cache paths exist to save' >&2
+  exit 1
+fi
+tar -czf "$GUEST_TAR" -- "${MATCHES[@]}"
+`
+	args := []string{"-c", script, "actqemu-cache-save", guestTar}
 	for _, raw := range paths {
 		p := strings.TrimSpace(raw)
-		if p == "" {
-			continue
+		if p != "" {
+			args = append(args, p)
 		}
-		// Expand leading ~ inside guest shell.
-		if strings.HasPrefix(p, "~/") {
-			p = "$HOME/" + strings.TrimPrefix(p, "~/")
-		}
-		script.WriteString(fmt.Sprintf("if [ -e \"%s\" ]; then MATCHES+=(\"%s\"); fi\n", p, p))
 	}
-	script.WriteString("if [ ${#MATCHES[@]} -eq 0 ]; then\n  echo 'no cache paths exist to save' >&2\n  exit 1\nfi\n")
-	script.WriteString(fmt.Sprintf("tar -czf %q \"${MATCHES[@]}\"\n", guestTar))
 
 	var stderr bytes.Buffer
 	res, err := client.Execute(ctx, guestclient.ExecOptions{
 		ExecutionID: "cache-save-" + h,
 		Executable:  "bash",
-		Args:        []string{"-c", script.String()},
+		Args:        args,
 		WorkingDir:  guestWorkspace,
 		Stderr:      &stderr,
 	})
@@ -250,7 +270,7 @@ func (s *Store) Save(ctx context.Context, client guestclient.Client, guestWorksp
 	if err != nil {
 		return nil, err
 	}
-	if err := os.WriteFile(filepath.Join(s.RootDir, h+".meta.json"), metaBytes, 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(s.RootDir, h+".meta.json"), metaBytes, 0o600); err != nil {
 		return nil, err
 	}
 	return entry, nil
@@ -316,7 +336,7 @@ func (s *Store) Restore(ctx context.Context, client guestclient.Client, guestWor
 	return nil
 }
 
-// List returns all cached entries sorted newest-first.
+// List returns all cached entries sorted newest-first, including entries in repo-scoped subdirectories.
 func (s *Store) List() ([]Entry, error) {
 	entries, err := os.ReadDir(s.RootDir)
 	if err != nil {
@@ -326,19 +346,33 @@ func (s *Store) List() ([]Entry, error) {
 		return nil, err
 	}
 	var out []Entry
-	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), ".meta.json") {
-			continue
+	readDirMeta := func(dir string) {
+		dirEntries, rErr := os.ReadDir(dir)
+		if rErr != nil {
+			return
 		}
-		data, err := os.ReadFile(filepath.Join(s.RootDir, e.Name()))
-		if err != nil {
-			continue
-		}
-		var entry Entry
-		if err := json.Unmarshal(data, &entry); err == nil {
-			out = append(out, entry)
+		for _, e := range dirEntries {
+			if e.IsDir() || !strings.HasSuffix(e.Name(), ".meta.json") {
+				continue
+			}
+			data, err := os.ReadFile(filepath.Join(dir, e.Name()))
+			if err != nil {
+				continue
+			}
+			var entry Entry
+			if err := json.Unmarshal(data, &entry); err == nil {
+				out = append(out, entry)
+			}
 		}
 	}
+
+	readDirMeta(s.RootDir)
+	for _, e := range entries {
+		if e.IsDir() && strings.HasPrefix(e.Name(), "repo-") {
+			readDirMeta(filepath.Join(s.RootDir, e.Name()))
+		}
+	}
+
 	sort.Slice(out, func(i, j int) bool {
 		return out[i].CreatedAt.After(out[j].CreatedAt)
 	})
@@ -357,19 +391,28 @@ func (s *Store) Invalidate(key string) error {
 	return err
 }
 
-// Prune removes all cached entries from RootDir and returns the number removed.
+// Prune removes all cached entries from RootDir (including repo-scoped subdirectories) and returns the number removed.
 func (s *Store) Prune() (int, error) {
 	all, err := s.List()
 	if err != nil {
 		return 0, err
 	}
 	for _, e := range all {
+		metaDir := s.RootDir
 		if e.ArchivePath != "" {
+			metaDir = filepath.Dir(e.ArchivePath)
 			_ = os.Remove(e.ArchivePath)
 		}
-		_ = os.Remove(filepath.Join(s.RootDir, e.Hash+".tar.gz"))
-		_ = os.Remove(filepath.Join(s.RootDir, e.Hash+".cache"))
-		_ = os.Remove(filepath.Join(s.RootDir, e.Hash+".meta.json"))
+		_ = os.Remove(filepath.Join(metaDir, e.Hash+".tar.gz"))
+		_ = os.Remove(filepath.Join(metaDir, e.Hash+".cache"))
+		_ = os.Remove(filepath.Join(metaDir, e.Hash+".meta.json"))
+	}
+	if entries, rErr := os.ReadDir(s.RootDir); rErr == nil {
+		for _, e := range entries {
+			if e.IsDir() && strings.HasPrefix(e.Name(), "repo-") {
+				_ = os.Remove(filepath.Join(s.RootDir, e.Name()))
+			}
+		}
 	}
 	return len(all), nil
 }

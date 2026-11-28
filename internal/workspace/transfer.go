@@ -182,6 +182,9 @@ func shouldExclude(rel string, isDir bool, opts Options) bool {
 	if parts[0] == ".actqemu" {
 		return true
 	}
+	if !isDir && filepath.Base(slash) == "actqemu-local.yaml" {
+		return true
+	}
 	for _, pattern := range opts.Excludes {
 		if pattern == "" {
 			continue

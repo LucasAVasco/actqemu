@@ -113,13 +113,13 @@ func (e *Executor) Run(ctx context.Context, st *model.Step, sctx Context) (*Resu
 	// Upload step script and initialize empty runner command files in a single Upload stream.
 	if _, err := e.client.Upload(ctx, func(send func(*guestv1.FileChunk) error) error {
 		entries := []*guestv1.FileChunk{
-			{Path: runnerDir, Mode: 0o755, IsDir: true, Eof: true},
-			{Path: envFile, Mode: 0o644, Data: nil, Eof: true},
-			{Path: outputFile, Mode: 0o644, Data: nil, Eof: true},
-			{Path: pathFile, Mode: 0o644, Data: nil, Eof: true},
-			{Path: stateFile, Mode: 0o644, Data: nil, Eof: true},
-			{Path: summaryFile, Mode: 0o644, Data: nil, Eof: true},
-			{Path: scriptPath, Mode: 0o755, Data: []byte(scriptContent), Eof: true},
+			{Path: runnerDir, Mode: 0o700, IsDir: true, Eof: true},
+			{Path: envFile, Mode: 0o600, Data: nil, Eof: true},
+			{Path: outputFile, Mode: 0o600, Data: nil, Eof: true},
+			{Path: pathFile, Mode: 0o600, Data: nil, Eof: true},
+			{Path: stateFile, Mode: 0o600, Data: nil, Eof: true},
+			{Path: summaryFile, Mode: 0o600, Data: nil, Eof: true},
+			{Path: scriptPath, Mode: 0o700, Data: []byte(scriptContent), Eof: true},
 		}
 		for _, c := range entries {
 			if err := send(c); err != nil {

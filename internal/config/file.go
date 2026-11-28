@@ -16,6 +16,8 @@ type FileConfig struct {
 	Memory         *string           `yaml:"memory"`
 	DiskSize       *string           `yaml:"disk-size"`
 	SwapSize       *string           `yaml:"swap-size"`
+	CacheMaxSize   *string           `yaml:"cache-max-size"`
+	SOPSFile       []string          `yaml:"sops-file"`
 	MaxParallel    *int              `yaml:"max-parallel"`
 	AbortOnFailure *bool             `yaml:"abort-on-failure"`
 	MetricsPerStep *bool             `yaml:"metrics-per-step"`
@@ -110,6 +112,16 @@ func ApplyFileConfig(cfg *Config, fc *FileConfig) error {
 			return fmt.Errorf("invalid swap-size %q: %w", *fc.SwapSize, err)
 		}
 		cfg.SwapSize = norm
+	}
+	if fc.CacheMaxSize != nil {
+		norm, _, err := ParseSizeMB(*fc.CacheMaxSize, true)
+		if err != nil {
+			return fmt.Errorf("invalid cache-max-size %q: %w", *fc.CacheMaxSize, err)
+		}
+		cfg.CacheMaxSize = norm
+	}
+	if len(fc.SOPSFile) > 0 {
+		cfg.SOPSFiles = append(cfg.SOPSFiles, fc.SOPSFile...)
 	}
 	if fc.MaxParallel != nil {
 		if *fc.MaxParallel <= 0 {

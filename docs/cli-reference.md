@@ -16,14 +16,16 @@ If `[event]` is omitted, `push` is used by default.
 | `--workflows <path>` | `-W` | `.github/workflows` | Workflow file or directory to execute |
 | `--job <id>` | `-j` | `""` | Run only the specified job ID and its transitive `needs` dependencies |
 | `--eventpath <file>` | `-e` | `""` | JSON file merged over default local event payload |
-| `--secret <KEY=VAL>` | `-s` | `[]` | Provide secret value (repeatable; `KEY` without `=` reads host env) |
+| `--secret <KEY[=VAL]>` | `-s` | `[]` | Provide secret (`KEY=VALUE`, or `KEY` to read from env, SOPS/secret files, or hidden TTY prompt) |
 | `--secret-file <path>` | | `""` | Load secrets from a dotenv-style file |
+| `--sops-file <path>` | | `[]` | Decrypt secrets in-memory from a SOPS-encrypted YAML/JSON/dotenv file (repeatable) |
 | `--var <KEY=VAL>` | | `[]` | Provide workflow variable (`${{ vars.* }}`, repeatable) |
 | `--list` | | `false` | List discovered workflows, jobs, runners, and triggers |
 | `--cpus <n>` | | `2` | Number of vCPUs allocated per job VM |
 | `--memory <size>` | | `4G` | Memory allocated per job VM (e.g. `2G`, `4G`, `8192M`) |
 | `--disk-size <size>` | | `20G` | Disk size allocated per job VM (e.g. `20G`, `40G`) |
 | `--swap-size <size>` | | `2G` | Swap size allocated per job VM (e.g. `2G`, `4G`, or `0` to disable) |
+| `--cache-max-size <size>` | | `2G` | Maximum size per HTTP cache entry (e.g. `2G`, `512M`, or `0` for unlimited) |
 | `--max-parallel <n>` | | `2` | Maximum number of concurrent job VMs |
 | `--abort-on-failure` | | `false` | Abort all running jobs and skip queued jobs on the first failure |
 | `--metrics-per-step` | | `false` | Show VM resource usage metrics per step in addition to per job |

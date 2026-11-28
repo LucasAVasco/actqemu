@@ -70,7 +70,7 @@ func (b *Backend) CreateVM(ctx context.Context, cfg virtualization.VMConfig) (vi
 	}
 
 	vmDir := filepath.Join(b.stateDir, vmID)
-	if err := os.MkdirAll(vmDir, 0o755); err != nil {
+	if err := os.MkdirAll(vmDir, 0o700); err != nil {
 		return nil, fmt.Errorf("creating vm directory %q: %w", vmDir, err)
 	}
 

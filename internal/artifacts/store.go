@@ -64,31 +64,44 @@ func (s *Store) Upload(ctx context.Context, client guestclient.Client, guestWork
 	if len(patterns) == 0 {
 		return nil, fmt.Errorf("at least one artifact path pattern is required")
 	}
-	if err := os.MkdirAll(s.RootDir, 0o755); err != nil {
+	if err := os.MkdirAll(s.RootDir, 0o700); err != nil {
 		return nil, fmt.Errorf("creating artifact store dir: %w", err)
 	}
 
 	safeID := hashName(name)
 	guestTar := fmt.Sprintf("/tmp/actqemu/artifact-up-%s.tar.gz", safeID)
 
-	// Build a bash script that resolves files, directories, and globs (with globstar) relative to workspace.
-	var script bytes.Buffer
-	script.WriteString("set -e\nshopt -s globstar nullglob dotglob\nMATCHES=()\n")
+	// Pass patterns as positional arguments to avoid shell injection while still supporting globstar matching.
+	script := `set -e
+shopt -s globstar nullglob dotglob
+GUEST_TAR="$1"
+shift
+MATCHES=()
+for pat in "$@"; do
+  for f in $pat; do
+    if [ -e "$f" ]; then MATCHES+=("$f"); fi
+  done
+done
+if [ ${#MATCHES[@]} -eq 0 ]; then
+  echo 'no files matched artifact path patterns' >&2
+  exit 3
+fi
+tar -czf "$GUEST_TAR" -- "${MATCHES[@]}"
+`
+	args := []string{"-c", script, "actqemu-artifact-pack", guestTar}
 	for _, raw := range patterns {
 		p := strings.TrimSpace(raw)
 		if p == "" || strings.HasPrefix(p, "!") {
 			continue
 		}
-		script.WriteString(fmt.Sprintf("for f in %s; do\n  if [ -e \"$f\" ]; then MATCHES+=(\"$f\"); fi\ndone\n", p))
+		args = append(args, p)
 	}
-	script.WriteString("if [ ${#MATCHES[@]} -eq 0 ]; then\n  echo 'no files matched artifact path patterns' >&2\n  exit 3\nfi\n")
-	script.WriteString(fmt.Sprintf("tar -czf %q \"${MATCHES[@]}\"\n", guestTar))
 
 	var stderr bytes.Buffer
 	res, err := client.Execute(ctx, guestclient.ExecOptions{
 		ExecutionID: "artifact-pack-" + safeID,
 		Executable:  "bash",
-		Args:        []string{"-c", script.String()},
+		Args:        args,
 		WorkingDir:  guestWorkspace,
 		Stderr:      &stderr,
 	})
@@ -142,7 +155,7 @@ func (s *Store) Upload(ctx context.Context, client guestclient.Client, guestWork
 	if err != nil {
 		return nil, err
 	}
-	if err := os.WriteFile(filepath.Join(s.RootDir, safeID+".meta.json"), metaBytes, 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(s.RootDir, safeID+".meta.json"), metaBytes, 0o600); err != nil {
 		return nil, err
 	}
 	return info, nil

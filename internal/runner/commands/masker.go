@@ -25,6 +25,7 @@ func NewMasker(initialSecrets ...string) *Masker {
 }
 
 // Add registers a new secret value to be masked (empty strings are ignored).
+// Multiline secrets are also split by line so line-buffered writers cannot leak individual lines.
 func (m *Masker) Add(secret string) {
 	if secret == "" {
 		return
@@ -32,16 +33,35 @@ func (m *Masker) Add(secret string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	if _, ok := m.seen[secret]; ok {
-		return
+	added := false
+	addOne := func(s string) {
+		if s == "" {
+			return
+		}
+		if _, ok := m.seen[s]; ok {
+			return
+		}
+		m.seen[s] = struct{}{}
+		m.secrets = append(m.secrets, s)
+		added = true
 	}
-	m.seen[secret] = struct{}{}
-	m.secrets = append(m.secrets, secret)
 
-	// Sort longest-first so longer secrets are masked before shorter substrings.
-	sort.Slice(m.secrets, func(i, j int) bool {
-		return len(m.secrets[i]) > len(m.secrets[j])
-	})
+	addOne(secret)
+	if strings.ContainsAny(secret, "\r\n") {
+		normalized := strings.ReplaceAll(secret, "\r\n", "\n")
+		for _, line := range strings.Split(normalized, "\n") {
+			if line != "" {
+				addOne(line)
+			}
+		}
+	}
+
+	if added {
+		// Sort longest-first so longer secrets are masked before shorter substrings.
+		sort.Slice(m.secrets, func(i, j int) bool {
+			return len(m.secrets[i]) > len(m.secrets[j])
+		})
+	}
 }
 
 // Mask replaces all registered secrets in s with "***".

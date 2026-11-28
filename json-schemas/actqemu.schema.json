@@ -30,6 +30,19 @@
       "default": "2G",
       "description": "Swap size allocated per job VM (e.g. \"2G\", \"4G\", or \"0\" / \"none\" / \"off\" to disable)."
     },
+    "cache-max-size": {
+      "type": "string",
+      "pattern": "^(0([mMgG])?|[nN][oO][nN][eE]|[oO][fF][fF]|[1-9][0-9]*([mMgG][bB]?)?)$",
+      "default": "2G",
+      "description": "Maximum size per local HTTP cache entry (e.g. \"2G\", \"512M\", or \"0\" for unlimited)."
+    },
+    "sops-file": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Paths to SOPS-encrypted YAML, JSON, or dotenv secret files decrypted in memory."
+    },
     "max-parallel": {
       "type": "integer",
       "minimum": 1,

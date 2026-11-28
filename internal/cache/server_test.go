@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"testing"
 )
 
@@ -248,5 +249,105 @@ func TestServerTwirpV2LifecycleAndBlockUpload(t *testing.T) {
 	pruned, err := store.Prune()
 	if err != nil || pruned != 1 {
 		t.Fatalf("store.Prune() = (%d, %v), want 1", pruned, err)
+	}
+}
+
+func TestServerMaxEntryBytesEnforcement(t *testing.T) {
+	store := NewStore(t.TempDir())
+	srv, err := NewServerWithOptions(store, ServerOptions{MaxEntryBytes: 10})
+	if err != nil {
+		t.Fatalf("NewServerWithOptions: %v", err)
+	}
+	defer srv.Close()
+
+	client := &http.Client{}
+	authReq := func(method, rawURL string, body io.Reader) *http.Request {
+		req, _ := http.NewRequest(method, rawURL, body)
+		req.Header.Set("Authorization", "Bearer "+srv.Token())
+		return req
+	}
+
+	// REST v1: reject sparse Content-Range offset >= limit.
+	resp, err := client.Do(authReq(http.MethodPost, srv.LocalURL()+"_apis/artifactcache/caches", bytes.NewBufferString(`{"key":"k1","version":"v1"}`)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var resv struct {
+		CacheID int64 `json:"cacheId"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&resv)
+	resp.Body.Close()
+
+	sparseReq := authReq(http.MethodPatch, fmt.Sprintf("%s_apis/artifactcache/caches/%d", srv.LocalURL(), resv.CacheID), bytes.NewBufferString("x"))
+	sparseReq.Header.Set("Content-Range", "bytes 100-100/*")
+	resp, err = client.Do(sparseReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusRequestEntityTooLarge {
+		t.Fatalf("sparse offset status = %d, want 413", resp.StatusCode)
+	}
+
+	// REST v1: reject oversize body (> 10 bytes).
+	bigReq := authReq(http.MethodPatch, fmt.Sprintf("%s_apis/artifactcache/caches/%d", srv.LocalURL(), resv.CacheID), bytes.NewBufferString("0123456789EXTRA"))
+	bigReq.Header.Set("Content-Range", "bytes 0-14/*")
+	resp, err = client.Do(bigReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusRequestEntityTooLarge {
+		t.Fatalf("oversize patch status = %d, want 413", resp.StatusCode)
+	}
+
+	// Twirp v2: reject oversize single-shot PUT (> 10 bytes).
+	createReq := authReq(http.MethodPost, srv.LocalURL()+"twirp/github.actions.results.api.v1.CacheService/CreateCacheEntry", bytes.NewBufferString(`{"key":"k2","version":"v2"}`))
+	resp, err = client.Do(createReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cResp struct {
+		SignedUploadURL string `json:"signed_upload_url"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&cResp)
+	resp.Body.Close()
+
+	putReq, _ := http.NewRequest(http.MethodPut, cResp.SignedUploadURL, bytes.NewBufferString("0123456789EXTRA"))
+	resp, err = client.Do(putReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusRequestEntityTooLarge {
+		t.Fatalf("oversize put status = %d, want 413", resp.StatusCode)
+	}
+}
+
+func TestScopedStoreIsolation(t *testing.T) {
+	root := t.TempDir()
+	storeA := NewScopedStore(root, "/repos/project-a")
+	storeB := NewScopedStore(root, "/repos/project-b")
+
+	tmp := t.TempDir() + "/payload.bin"
+	if err := os.WriteFile(tmp, []byte("secret-cache-a"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := storeA.PutFile("shared-key", "v1", tmp); err != nil {
+		t.Fatalf("PutFile: %v", err)
+	}
+
+	if _, _, found := storeB.LookupWithVersion("shared-key", nil, "v1"); found {
+		t.Fatal("storeB must not see cache entries belonging to storeA")
+	}
+
+	rootStore := NewStore(root)
+	all, err := rootStore.List()
+	if err != nil || len(all) != 1 {
+		t.Fatalf("rootStore.List() = (%d, %v), want 1", len(all), err)
+	}
+	pruned, err := rootStore.Prune()
+	if err != nil || pruned != 1 {
+		t.Fatalf("rootStore.Prune() = (%d, %v), want 1", pruned, err)
 	}
 }

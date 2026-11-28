@@ -74,3 +74,18 @@ func TestStreamWriterSuppressesLegacyAddMatcher(t *testing.T) {
 		t.Fatalf("unexpected output: %q", got)
 	}
 }
+
+func TestMaskerMultilineSecret(t *testing.T) {
+	pem := "-----BEGIN PRIVATE KEY-----\nSUPER_SECRET_LINE_1\nSUPER_SECRET_LINE_2\n-----END PRIVATE KEY-----"
+	m := NewMasker(pem)
+
+	var out bytes.Buffer
+	sw := NewStreamWriter(&out, m, true, false)
+	_, _ = sw.Write([]byte("key line: SUPER_SECRET_LINE_1\nother: SUPER_SECRET_LINE_2\n"))
+	_ = sw.Flush()
+
+	got := out.String()
+	if bytes.Contains([]byte(got), []byte("SUPER_SECRET_LINE_1")) || bytes.Contains([]byte(got), []byte("SUPER_SECRET_LINE_2")) {
+		t.Fatalf("multiline secret leaked in output: %q", got)
+	}
+}

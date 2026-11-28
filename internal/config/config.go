@@ -24,6 +24,8 @@ type Config struct {
 	MemoryMB        int
 	DiskSize        string
 	SwapSize        string
+	CacheMaxSize    string
+	SOPSFiles       []string
 	MaxParallel     int
 	AbortOnFailure  bool
 	MetricsPerStep  bool
@@ -77,6 +79,7 @@ func Default() (*Config, error) {
 		MemoryMB:        4096,
 		DiskSize:        "20G",
 		SwapSize:        "2G",
+		CacheMaxSize:    "2G",
 		MaxParallel:     2,
 		BootTimeout:     3 * time.Minute,
 		ImageCacheDir:   filepath.Join(cacheBase, "actqemu", "images"),

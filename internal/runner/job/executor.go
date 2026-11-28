@@ -479,9 +479,10 @@ func (e *Executor) Run(ctx context.Context, opts Options) (*Result, error) {
 			postStack = append(postStack, pa)
 		}
 		if runErr != nil {
-			fmt.Fprintf(out, "\n[FAILED] Pre %q: %v\n", masker.Mask(st.DisplayName(i)), runErr)
+			maskedErr := fmt.Errorf("%s", masker.Mask(runErr.Error()))
+			fmt.Fprintf(out, "\n[FAILED] Pre %q: %v\n", masker.Mask(st.DisplayName(i)), maskedErr)
 			if firstFailureErr == nil {
-				firstFailureErr = fmt.Errorf("pre %q failed: %w", st.DisplayName(i), runErr)
+				firstFailureErr = fmt.Errorf("pre %q failed: %w", masker.Mask(st.DisplayName(i)), maskedErr)
 			}
 			evalCtx.JobStatus = "failure"
 		}
@@ -562,7 +563,7 @@ func (e *Executor) Run(ctx context.Context, opts Options) (*Result, error) {
 				sRes = &stepexec.Result{Status: stepexec.StatusFailure, Outcome: stepexec.StatusFailure, Conclusion: stepexec.StatusFailure, Err: runErr}
 			} else {
 				var pSave *pendingCacheSave
-				sRes, pSave, runErr = runBuiltinAction(ctx, bk, gClient, opts.ArtifactStore, opts.CacheStore, guestWorkspace, withMap, out)
+				sRes, pSave, runErr = runBuiltinAction(ctx, bk, gClient, opts.ArtifactStore, opts.CacheStore, guestWorkspace, withMap, stdoutWriter)
 				if pSave != nil {
 					postCacheSaves = append(postCacheSaves, pSave)
 				}
@@ -747,9 +748,13 @@ func (e *Executor) Run(ctx context.Context, opts Options) (*Result, error) {
 				evalCtx.JobStatus = "cancelled"
 				continue
 			}
-			fmt.Fprintf(out, "\n[FAILED] Step %q: %v\n", masker.Mask(stepName), runErr)
+			maskedErr := fmt.Errorf("%s", masker.Mask(runErr.Error()))
+			if sRes != nil {
+				sRes.Err = maskedErr
+			}
+			fmt.Fprintf(out, "\n[FAILED] Step %q: %v\n", masker.Mask(stepName), maskedErr)
 			if firstFailureErr == nil {
-				firstFailureErr = fmt.Errorf("step %q failed: %w", stepName, runErr)
+				firstFailureErr = fmt.Errorf("step %q failed: %w", masker.Mask(stepName), maskedErr)
 			}
 			evalCtx.JobStatus = "failure"
 		}
@@ -798,9 +803,10 @@ func (e *Executor) Run(ctx context.Context, opts Options) (*Result, error) {
 		mergeStreamCommands(pRes, stdoutWriter)
 		applyEnvAndPath(baseEnv, evalCtx, &pathPrepend, pRes)
 		if pErr != nil {
-			fmt.Fprintf(out, "\n[FAILED] Post %q: %v\n", masker.Mask(pa.step.DisplayName(pa.stepIndex)), pErr)
+			maskedErr := fmt.Errorf("%s", masker.Mask(pErr.Error()))
+			fmt.Fprintf(out, "\n[FAILED] Post %q: %v\n", masker.Mask(pa.step.DisplayName(pa.stepIndex)), maskedErr)
 			if firstFailureErr == nil {
-				firstFailureErr = fmt.Errorf("post %q failed: %w", pa.step.DisplayName(pa.stepIndex), pErr)
+				firstFailureErr = fmt.Errorf("post %q failed: %w", masker.Mask(pa.step.DisplayName(pa.stepIndex)), maskedErr)
 			}
 		}
 	}
