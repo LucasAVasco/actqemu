@@ -354,17 +354,23 @@ func (c *Collector) takeSample(ctx context.Context) *guestv1.ResourceUsageRespon
 	return snap
 }
 
+type metricCell struct {
+	valPart   string
+	pctStr    string
+	hasParens bool
+}
+
 type metricRow struct {
 	label     string
 	raw       string
-	cols      []string
-	maxPart   string
+	cells     [3]metricCell
 	totalPart string
+	extraCol  string
 }
 
 // FormatSummary writes a readable multi-line VM resource usage block with indent.
-// Metric rows (Memory, Swap, Disk, CPU) are aligned by their '|' separator columns,
-// while PerCPU is intentionally left unaligned.
+// Metric rows (Memory, Swap, Disk, CPU) are aligned by their percentages, brackets,
+// and '|' separator columns, while PerCPU is intentionally left unaligned.
 func FormatSummary(w io.Writer, indent string, s *Summary) {
 	if w == nil || s == nil {
 		return
@@ -375,12 +381,11 @@ func FormatSummary(w io.Writer, indent string, s *Summary) {
 	if s.Memory.Samples > 0 {
 		rows = append(rows, metricRow{
 			label: "Memory:",
-			cols: []string{
-				fmt.Sprintf("min %s (%.1f%%)", FormatBytes(s.Memory.Min), s.Memory.Pct(s.Memory.Min)),
-				fmt.Sprintf("avg %s (%.1f%%)", FormatBytes(s.Memory.Avg()), s.Memory.Pct(s.Memory.Avg())),
-				"",
+			cells: [3]metricCell{
+				{valPart: "min " + FormatBytes(s.Memory.Min), pctStr: fmt.Sprintf("%.1f%%", s.Memory.Pct(s.Memory.Min)), hasParens: true},
+				{valPart: "avg " + FormatBytes(s.Memory.Avg()), pctStr: fmt.Sprintf("%.1f%%", s.Memory.Pct(s.Memory.Avg())), hasParens: true},
+				{valPart: "max " + FormatBytes(s.Memory.Max), pctStr: fmt.Sprintf("%.1f%%", s.Memory.Pct(s.Memory.Max)), hasParens: true},
 			},
-			maxPart:   fmt.Sprintf("max %s (%.1f%%)", FormatBytes(s.Memory.Max), s.Memory.Pct(s.Memory.Max)),
 			totalPart: fmt.Sprintf("[total %s]", FormatBytes(s.Memory.Total)),
 		})
 	}
@@ -394,12 +399,11 @@ func FormatSummary(w io.Writer, indent string, s *Summary) {
 		} else {
 			rows = append(rows, metricRow{
 				label: "Swap:",
-				cols: []string{
-					fmt.Sprintf("min %s (%.1f%%)", FormatBytes(s.Swap.Min), s.Swap.Pct(s.Swap.Min)),
-					fmt.Sprintf("avg %s (%.1f%%)", FormatBytes(s.Swap.Avg()), s.Swap.Pct(s.Swap.Avg())),
-					"",
+				cells: [3]metricCell{
+					{valPart: "min " + FormatBytes(s.Swap.Min), pctStr: fmt.Sprintf("%.1f%%", s.Swap.Pct(s.Swap.Min)), hasParens: true},
+					{valPart: "avg " + FormatBytes(s.Swap.Avg()), pctStr: fmt.Sprintf("%.1f%%", s.Swap.Pct(s.Swap.Avg())), hasParens: true},
+					{valPart: "max " + FormatBytes(s.Swap.Max), pctStr: fmt.Sprintf("%.1f%%", s.Swap.Pct(s.Swap.Max)), hasParens: true},
 				},
-				maxPart:   fmt.Sprintf("max %s (%.1f%%)", FormatBytes(s.Swap.Max), s.Swap.Pct(s.Swap.Max)),
 				totalPart: fmt.Sprintf("[total %s]", FormatBytes(s.Swap.Total)),
 			})
 		}
@@ -415,18 +419,17 @@ func FormatSummary(w io.Writer, indent string, s *Summary) {
 		}
 		rows = append(rows, metricRow{
 			label: "Disk:",
-			cols: []string{
-				fmt.Sprintf("min %s (%.1f%%)", FormatBytes(s.Disk.Min), s.Disk.Pct(s.Disk.Min)),
-				fmt.Sprintf("avg %s (%.1f%%)", FormatBytes(s.Disk.Avg()), s.Disk.Pct(s.Disk.Avg())),
-				"",
-				fmt.Sprintf("before %s -> after %s (%s%s)",
-					FormatBytes(s.DiskBeforeBytes),
-					FormatBytes(s.DiskAfterBytes),
-					deltaSign, FormatBytes(absDelta),
-				),
+			cells: [3]metricCell{
+				{valPart: "min " + FormatBytes(s.Disk.Min), pctStr: fmt.Sprintf("%.1f%%", s.Disk.Pct(s.Disk.Min)), hasParens: true},
+				{valPart: "avg " + FormatBytes(s.Disk.Avg()), pctStr: fmt.Sprintf("%.1f%%", s.Disk.Pct(s.Disk.Avg())), hasParens: true},
+				{valPart: "max " + FormatBytes(s.Disk.Max), pctStr: fmt.Sprintf("%.1f%%", s.Disk.Pct(s.Disk.Max)), hasParens: true},
 			},
-			maxPart:   fmt.Sprintf("max %s (%.1f%%)", FormatBytes(s.Disk.Max), s.Disk.Pct(s.Disk.Max)),
 			totalPart: fmt.Sprintf("[total %s]", FormatBytes(s.Disk.Total)),
+			extraCol: fmt.Sprintf("before %s -> after %s (%s%s)",
+				FormatBytes(s.DiskBeforeBytes),
+				FormatBytes(s.DiskAfterBytes),
+				deltaSign, FormatBytes(absDelta),
+			),
 		})
 	}
 
@@ -442,57 +445,82 @@ func FormatSummary(w io.Writer, indent string, s *Summary) {
 		}
 		rows = append(rows, metricRow{
 			label: "CPU:",
-			cols: []string{
-				fmt.Sprintf("min %.1f%%", s.CPUAll.Min),
-				fmt.Sprintf("avg %.1f%%", s.CPUAll.Avg()),
-				"",
-				fmt.Sprintf("before %s", beforeStr),
+			cells: [3]metricCell{
+				{valPart: "min", pctStr: fmt.Sprintf("%.1f%%", s.CPUAll.Min)},
+				{valPart: "avg", pctStr: fmt.Sprintf("%.1f%%", s.CPUAll.Avg())},
+				{valPart: "max", pctStr: fmt.Sprintf("%.1f%%", s.CPUAll.Max)},
 			},
-			maxPart:   fmt.Sprintf("max %.1f%%", s.CPUAll.Max),
 			totalPart: fmt.Sprintf("[%s]", totalLabel),
+			extraCol:  fmt.Sprintf("before %s", beforeStr),
 		})
 	}
 
-	// Align [total ...] / [N vCPUs = 100%] inside column 2 across all rows.
-	maxPartWidth := 0
-	for _, r := range rows {
-		if r.raw == "" && r.totalPart != "" && len(r.maxPart) > maxPartWidth {
-			maxPartWidth = len(r.maxPart)
-		}
-	}
-	for i := range rows {
-		if rows[i].raw == "" && rows[i].totalPart != "" && len(rows[i].cols) >= 3 {
-			rows[i].cols[2] = fmt.Sprintf("%-*s %s", maxPartWidth, rows[i].maxPart, rows[i].totalPart)
-		}
-	}
-
-	// Compute per-column max widths for '|' separator alignment.
-	var colWidths []int
+	// Compute per-column value and percentage widths across all structured rows.
+	var valWidth, pctWidth [3]int
+	var anyParens [3]bool
 	for _, r := range rows {
 		if r.raw != "" {
 			continue
 		}
-		for j, col := range r.cols {
-			for len(colWidths) <= j {
-				colWidths = append(colWidths, 0)
+		for j := 0; j < 3; j++ {
+			c := r.cells[j]
+			if len(c.valPart) > valWidth[j] {
+				valWidth[j] = len(c.valPart)
 			}
-			if len(col) > colWidths[j] {
-				colWidths[j] = len(col)
+			if len(c.pctStr) > pctWidth[j] {
+				pctWidth[j] = len(c.pctStr)
+			}
+			if c.hasParens {
+				anyParens[j] = true
 			}
 		}
 	}
 
-	for _, r := range rows {
+	// Render the 3 aligned stat columns plus optional 4th column, and compute col 2 width for '|'.
+	renderedCols := make([][]string, len(rows))
+	var colWidths [3]int
+	for i, r := range rows {
+		if r.raw != "" {
+			continue
+		}
+		cols := make([]string, 3, 4)
+		for j := 0; j < 3; j++ {
+			c := r.cells[j]
+			switch {
+			case c.hasParens:
+				cols[j] = fmt.Sprintf("%-*s (%*s)", valWidth[j], c.valPart, pctWidth[j], c.pctStr)
+			case anyParens[j]:
+				cols[j] = fmt.Sprintf("%-*s  %*s ", valWidth[j], c.valPart, pctWidth[j], c.pctStr)
+			default:
+				cols[j] = fmt.Sprintf("%-*s %*s", valWidth[j], c.valPart, pctWidth[j], c.pctStr)
+			}
+		}
+		if r.totalPart != "" {
+			cols[2] = cols[2] + " " + r.totalPart
+		}
+		if r.extraCol != "" {
+			cols = append(cols, r.extraCol)
+		}
+		for j := 0; j < 3; j++ {
+			if len(cols[j]) > colWidths[j] {
+				colWidths[j] = len(cols[j])
+			}
+		}
+		renderedCols[i] = cols
+	}
+
+	for i, r := range rows {
 		if r.raw != "" {
 			fmt.Fprintf(w, "%s%-7s %s\n", indent, r.label, r.raw)
 			continue
 		}
+		cols := renderedCols[i]
 		var b strings.Builder
-		for j, col := range r.cols {
+		for j, col := range cols {
 			if j > 0 {
 				b.WriteString(" | ")
 			}
-			if j < len(r.cols)-1 {
+			if j < len(cols)-1 {
 				fmt.Fprintf(&b, "%-*s", colWidths[j], col)
 			} else {
 				b.WriteString(col)

@@ -179,7 +179,17 @@ func TestFormatSummaryAlignment(t *testing.T) {
 		}
 	}
 
-	// First 4 lines (Memory, Swap, Disk, CPU) must align on every '|' and '['.
+	// First 4 lines (Memory, Swap, Disk, CPU) must align on every '|', '[', and the 3 stat '%' signs.
+	pctPositions := func(line string) []int {
+		var pos []int
+		for i, ch := range line {
+			if ch == '%' {
+				pos = append(pos, i)
+			}
+		}
+		return pos
+	}
+
 	refPipes := pipePositions(lines[2]) // Disk has all 3 '|' separators
 	if len(refPipes) != 3 {
 		t.Fatalf("expected 3 '|' separators on Disk line, got %v in %q", refPipes, lines[2])
@@ -187,6 +197,10 @@ func TestFormatSummaryAlignment(t *testing.T) {
 	refBracket := strings.IndexByte(lines[0], '[')
 	if refBracket < 0 {
 		t.Fatalf("expected '[' on Memory line: %q", lines[0])
+	}
+	refPcts := pctPositions(lines[0])
+	if len(refPcts) != 3 {
+		t.Fatalf("expected 3 '%%' signs on Memory line, got %v in %q", refPcts, lines[0])
 	}
 
 	for _, idx := range []int{0, 1, 2, 3} {
@@ -198,6 +212,12 @@ func TestFormatSummaryAlignment(t *testing.T) {
 		}
 		if b := strings.IndexByte(lines[idx], '['); b != refBracket {
 			t.Errorf("line %d '[' at col %d, want col %d\nline: %q", idx, b, refBracket, lines[idx])
+		}
+		gotPcts := pctPositions(lines[idx])
+		for k := 0; k < 3; k++ {
+			if gotPcts[k] != refPcts[k] {
+				t.Errorf("line %d '%%' #%d at col %d, want col %d\nline: %q\nmem:  %q", idx, k, gotPcts[k], refPcts[k], lines[idx], lines[0])
+			}
 		}
 	}
 
