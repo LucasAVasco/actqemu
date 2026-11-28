@@ -13,6 +13,7 @@
 ### Example `actqemu.yaml`
 
 ```yaml
+# yaml-language-server: $schema=https://raw.githubusercontent.com/LucasAVAsco/actqemu/main/json-schemas/actqemu.schema.json
 cpus: 4
 memory: 4G
 disk-size: 30G
@@ -30,6 +31,8 @@ event: push
 vars:
   DEPLOY_ENV: local
 ```
+
+A JSON Schema for `actqemu.yaml` and `actqemu-local.yaml` is available at [`json-schemas/actqemu.schema.json`](../json-schemas/actqemu.schema.json) for editor validation and autocompletion (e.g. via `yaml-language-server`).
 
 ## XDG Cache & State Directories
 

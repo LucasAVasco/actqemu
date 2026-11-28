@@ -1,0 +1,111 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://raw.githubusercontent.com/LucasAVAsco/actqemu/main/json-schemas/actqemu.schema.json",
+  "title": "actqemu Configuration",
+  "description": "Configuration schema for actqemu.yaml and actqemu-local.yaml.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "cpus": {
+      "type": "integer",
+      "minimum": 1,
+      "default": 2,
+      "description": "Number of vCPUs allocated per job VM."
+    },
+    "memory": {
+      "type": "string",
+      "pattern": "^[1-9][0-9]*([mMgG][bB]?)?$",
+      "default": "4G",
+      "description": "Memory allocated per job VM (e.g. \"2G\", \"4G\", \"4096M\", \"512MB\")."
+    },
+    "disk-size": {
+      "type": "string",
+      "pattern": "^[1-9][0-9]*([mMgG][bB]?)?$",
+      "default": "20G",
+      "description": "Disk size allocated per job VM (e.g. \"20G\", \"40G\")."
+    },
+    "swap-size": {
+      "type": "string",
+      "pattern": "^(0([mMgG])?|[nN][oO][nN][eE]|[oO][fF][fF]|[1-9][0-9]*([mMgG][bB]?)?)$",
+      "default": "2G",
+      "description": "Swap size allocated per job VM (e.g. \"2G\", \"4G\", or \"0\" / \"none\" / \"off\" to disable)."
+    },
+    "max-parallel": {
+      "type": "integer",
+      "minimum": 1,
+      "default": 2,
+      "description": "Maximum number of concurrent job VMs."
+    },
+    "abort-on-failure": {
+      "type": "boolean",
+      "default": false,
+      "description": "Abort all running jobs and skip queued jobs on the first failure."
+    },
+    "metrics-per-step": {
+      "type": "boolean",
+      "default": false,
+      "description": "Show VM resource usage metrics per step in addition to per job."
+    },
+    "no-metrics": {
+      "type": "boolean",
+      "default": false,
+      "description": "Disable VM resource usage collection and display in the summary."
+    },
+    "retain-vms": {
+      "type": "boolean",
+      "default": false,
+      "description": "Keep VMs running and preserve disks after execution for debugging."
+    },
+    "include-git": {
+      "type": "boolean",
+      "default": false,
+      "description": "Include the .git directory when transferring the workspace into the VM."
+    },
+    "no-color": {
+      "type": "boolean",
+      "default": false,
+      "description": "Disable ANSI color highlighting on job error/warning prefixes."
+    },
+    "verbose": {
+      "type": "boolean",
+      "default": false,
+      "description": "Enable verbose debug logging and ::debug:: workflow commands."
+    },
+    "workflows": {
+      "type": "string",
+      "default": ".github/workflows",
+      "description": "Path to workflow file or directory."
+    },
+    "job": {
+      "type": "string",
+      "description": "Run only the specified job ID and its transitive needs dependencies."
+    },
+    "event": {
+      "type": "string",
+      "default": "push",
+      "description": "GitHub Actions event name to trigger (e.g. \"push\", \"pull_request\")."
+    },
+    "eventpath": {
+      "type": "string",
+      "description": "Path to JSON event payload file merged over the default local event payload."
+    },
+    "guest-agent": {
+      "type": "string",
+      "description": "Path to compiled actqemu-guest-agent binary."
+    },
+    "vars": {
+      "type": "object",
+      "description": "Workflow variables exposed via ${{ vars.* }}.",
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "secrets": {
+      "type": "object",
+      "description": "Workflow secrets exposed via ${{ secrets.* }}.",
+      "additionalProperties": {
+        "type": "string"
+      }
+    }
+  }
+}

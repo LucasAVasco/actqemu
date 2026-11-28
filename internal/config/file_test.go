@@ -1,8 +1,11 @@
 package config
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -89,5 +92,48 @@ func TestLoadAndApplyFilesCustomAndMissing(t *testing.T) {
 	}
 	if cfg.CPUs != 3 || cfg.DiskSize != "50G" {
 		t.Errorf("got cpus=%d disk=%s, want 3 / 50G", cfg.CPUs, cfg.DiskSize)
+	}
+}
+
+func TestJSONSchemaMatchesFileConfig(t *testing.T) {
+	schemaPath := filepath.Join("..", "..", "json-schemas", "actqemu.schema.json")
+	data, err := os.ReadFile(schemaPath)
+	if err != nil {
+		t.Fatalf("reading schema %q: %v", schemaPath, err)
+	}
+
+	var doc struct {
+		Schema               string                 `json:"$schema"`
+		AdditionalProperties bool                   `json:"additionalProperties"`
+		Properties           map[string]interface{} `json:"properties"`
+	}
+	if err := json.Unmarshal(data, &doc); err != nil {
+		t.Fatalf("parsing schema JSON: %v", err)
+	}
+	if doc.Schema == "" {
+		t.Fatal("schema missing $schema field")
+	}
+	if doc.AdditionalProperties {
+		t.Error("expected additionalProperties=false in schema")
+	}
+
+	structKeys := make(map[string]bool)
+	rt := reflect.TypeOf(FileConfig{})
+	for i := 0; i < rt.NumField(); i++ {
+		tag := rt.Field(i).Tag.Get("yaml")
+		if tag == "" || tag == "-" {
+			continue
+		}
+		key := strings.Split(tag, ",")[0]
+		structKeys[key] = true
+		if _, ok := doc.Properties[key]; !ok {
+			t.Errorf("FileConfig yaml key %q missing from json-schemas/actqemu.schema.json", key)
+		}
+	}
+
+	for key := range doc.Properties {
+		if !structKeys[key] {
+			t.Errorf("schema property %q does not exist on FileConfig", key)
+		}
 	}
 }
