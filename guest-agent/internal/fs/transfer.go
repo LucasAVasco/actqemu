@@ -126,7 +126,7 @@ func (t *Transfer) checkAncestors(cleanPath string) error {
 			return err
 		}
 		parent := filepath.Dir(cur)
-		if parent == cur {
+		if parent == cur || !t.isAllowed(parent) {
 			return nil
 		}
 		cur = parent

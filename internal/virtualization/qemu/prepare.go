@@ -76,6 +76,7 @@ sudo rm -rf /var/lib/apt/lists/*
 echo "==> Cleaning temporary prepare swapfile..."
 sudo swapoff /swapfile 2>/dev/null || true
 sudo rm -f /swapfile
+sudo systemctl disable actqemu-guest-agent.service 2>/dev/null || true
 sudo sync
 echo "==> Provisioning complete."
 `

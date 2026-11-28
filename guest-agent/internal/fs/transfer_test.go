@@ -101,3 +101,46 @@ func TestRejectSymlinkEscape(t *testing.T) {
 		t.Fatalf("expected symlink escape to be rejected")
 	}
 }
+
+func TestResolvePathNonExistentAllowedRoot(t *testing.T) {
+	base := t.TempDir()
+	allowed := filepath.Join(base, "actqemu")
+	tr := NewTransfer([]string{allowed}, allowed)
+
+	// Allowed root does not exist yet on disk (e.g. /tmp/actqemu on fresh VM boot).
+	target := filepath.Join(allowed, "event.json")
+	got, err := tr.ResolvePath(target)
+	if err != nil {
+		t.Fatalf("expected ResolvePath to allow non-existent allowed root, got %v", err)
+	}
+	if got != target {
+		t.Fatalf("got %q, want %q", got, target)
+	}
+
+	// Upload should create the missing allowed root and write the file.
+	chunks := []*guestv1.FileChunk{
+		{Path: target, Mode: 0o600, Data: []byte(`{"ok":true}`), Eof: true},
+	}
+	idx := 0
+	if _, err := tr.Upload(func() (*guestv1.FileChunk, error) {
+		if idx >= len(chunks) {
+			return nil, io.EOF
+		}
+		c := chunks[idx]
+		idx++
+		return c, nil
+	}); err != nil {
+		t.Fatalf("Upload into non-existent allowed root failed: %v", err)
+	}
+
+	// If the allowed root itself is a symlink pointing outside allowed roots, it must still be rejected.
+	outside := t.TempDir()
+	evilRoot := filepath.Join(base, "evil-root")
+	if err := os.Symlink(outside, evilRoot); err != nil {
+		t.Fatal(err)
+	}
+	evilTr := NewTransfer([]string{evilRoot}, evilRoot)
+	if _, err := evilTr.ResolvePath(filepath.Join(evilRoot, "secret.txt")); err == nil {
+		t.Fatalf("expected symlinked allowed root escaping jail to be rejected")
+	}
+}

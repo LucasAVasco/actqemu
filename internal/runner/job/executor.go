@@ -286,17 +286,29 @@ func (e *Executor) Run(ctx context.Context, opts Options) (*Result, error) {
 		res.Duration = time.Since(start)
 		return res, res.Err
 	}
-	if _, err := gClient.Upload(ctx, func(send func(*guestv1.FileChunk) error) error {
-		return send(&guestv1.FileChunk{
-			Path: eventPathGuest,
-			Mode: 0o644,
-			Data: eventBytes,
-			Eof:  true,
+	uploadEvent := func() error {
+		_, uErr := gClient.Upload(ctx, func(send func(*guestv1.FileChunk) error) error {
+			return send(&guestv1.FileChunk{
+				Path: eventPathGuest,
+				Mode: 0o600,
+				Data: eventBytes,
+				Eof:  true,
+			})
 		})
-	}); err != nil {
-		res.Err = fmt.Errorf("uploading event payload: %w", err)
-		res.Duration = time.Since(start)
-		return res, res.Err
+		return uErr
+	}
+	if err := uploadEvent(); err != nil {
+		// Older prepared images may start a baked guest agent before cloud-init creates /tmp/actqemu.
+		_, _ = gClient.Execute(ctx, guestclient.ExecOptions{
+			ExecutionID: "ensure-tmp-actqemu",
+			Executable:  "mkdir",
+			Args:        []string{"-p", "/tmp/actqemu"},
+		})
+		if retryErr := uploadEvent(); retryErr != nil {
+			res.Err = fmt.Errorf("uploading event payload: %w", retryErr)
+			res.Duration = time.Since(start)
+			return res, res.Err
+		}
 	}
 
 	wfName := ""

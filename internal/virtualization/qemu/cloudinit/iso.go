@@ -93,18 +93,18 @@ runcmd:
     if [ -n "$DEV" ]; then
       mount -o ro "$DEV" /mnt/cidata
       if [ -f /mnt/cidata/agent ]; then
-        cp /mnt/cidata/agent /usr/local/bin/actqemu-guest-agent
+        install -m 0755 /mnt/cidata/agent /usr/local/bin/actqemu-guest-agent
       elif [ -f /mnt/cidata/AGENT ]; then
-        cp /mnt/cidata/AGENT /usr/local/bin/actqemu-guest-agent
+        install -m 0755 /mnt/cidata/AGENT /usr/local/bin/actqemu-guest-agent
       else
         echo "actqemu guest agent binary not found on cidata volume" >&2
         ls -la /mnt/cidata >&2
         exit 1
       fi
       umount /mnt/cidata
-      chmod 0755 /usr/local/bin/actqemu-guest-agent
       systemctl daemon-reload
-      systemctl enable --now actqemu-guest-agent.service
+      systemctl enable actqemu-guest-agent.service
+      systemctl restart actqemu-guest-agent.service
     else
       echo "cidata device not found" >&2
       exit 1
