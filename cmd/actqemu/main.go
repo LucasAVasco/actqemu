@@ -505,6 +505,33 @@ func runWorkflows(ctx context.Context, cfg *config.Config) error {
 	gitInfo := environment.DetectGitInfo(cfg.WorkDir)
 	ranAny := false
 
+	localCacheStore := cache.NewScopedStore(cfg.CacheDir, cfg.WorkDir)
+	var maxCacheBytes int64 = cache.DefaultMaxEntryBytes
+	if cfg.CacheMaxSize != "" {
+		if _, mb, pErr := config.ParseSizeMB(cfg.CacheMaxSize, true); pErr == nil {
+			maxCacheBytes = int64(mb) * 1024 * 1024
+		}
+	}
+	var cacheServerURL, cacheServerToken string
+	if cacheSrv, cErr := cache.NewServerWithOptions(localCacheStore, cache.ServerOptions{MaxEntryBytes: maxCacheBytes}); cErr != nil {
+		logger.Warn("failed starting local cache HTTP server; JS action caching will be unavailable", "error", cErr)
+	} else {
+		defer cacheSrv.Close()
+		cacheServerURL = cacheSrv.GuestURL()
+		cacheServerToken = cacheSrv.Token()
+		logger.Debug("local cache HTTP server started", "guest_url", cacheServerURL)
+	}
+
+	type workflowSummaryEntry struct {
+		workflowName string
+		plan         *planner.Plan
+		summary      *scheduler.Summary
+	}
+	var (
+		summaries   []workflowSummaryEntry
+		firstRunErr error
+	)
+
 	for _, wf := range workflows {
 		if !matchesEvent(wf, cfg.EventName) && cfg.WorkflowPath == "" {
 			continue
@@ -520,6 +547,17 @@ func runWorkflows(ctx context.Context, cfg *config.Config) error {
 			return err
 		}
 
+		ranAny = true
+
+		if (firstRunErr != nil && cfg.AbortOnFailure) || ctx.Err() != nil {
+			summaries = append(summaries, workflowSummaryEntry{
+				workflowName: wf.Name,
+				plan:         plan,
+				summary:      &scheduler.Summary{Results: make(map[string]*jobexec.Result)},
+			})
+			continue
+		}
+
 		eventPayload := events.BuildPayload(cfg.EventName, gitInfo, customEvent)
 		baseCtx, _ := environment.Build(environment.BuildOptions{
 			HostWorkDir:  cfg.WorkDir,
@@ -530,25 +568,8 @@ func runWorkflows(ctx context.Context, cfg *config.Config) error {
 			Vars:         cfg.Vars,
 		})
 
-		ranAny = true
 		warnUnpreparedImages(os.Stderr, backend.ImageManager(), plan)
 		runArtStore := artifacts.NewStore(filepath.Join(cfg.ArtifactDir, fmt.Sprintf("run-%d", time.Now().UnixNano())))
-		localCacheStore := cache.NewScopedStore(cfg.CacheDir, cfg.WorkDir)
-		var maxCacheBytes int64 = cache.DefaultMaxEntryBytes
-		if cfg.CacheMaxSize != "" {
-			if _, mb, pErr := config.ParseSizeMB(cfg.CacheMaxSize, true); pErr == nil {
-				maxCacheBytes = int64(mb) * 1024 * 1024
-			}
-		}
-		var cacheServerURL, cacheServerToken string
-		if cacheSrv, cErr := cache.NewServerWithOptions(localCacheStore, cache.ServerOptions{MaxEntryBytes: maxCacheBytes}); cErr != nil {
-			logger.Warn("failed starting local cache HTTP server; JS action caching will be unavailable", "error", cErr)
-		} else {
-			defer cacheSrv.Close()
-			cacheServerURL = cacheSrv.GuestURL()
-			cacheServerToken = cacheSrv.Token()
-			logger.Debug("local cache HTTP server started", "guest_url", cacheServerURL)
-		}
 
 		summary, runErr := scheduler.Run(ctx, plan, func(runCtx context.Context, pj *planner.PlannedJob, needs map[string]*exprctx.NeedContext) (*jobexec.Result, error) {
 			return executor.Run(runCtx, jobexec.Options{
@@ -586,14 +607,26 @@ func runWorkflows(ctx context.Context, cfg *config.Config) error {
 			AbortOnFailure: cfg.AbortOnFailure,
 			BaseContext:    baseCtx,
 		})
-		scheduler.FormatSummaryWithOptions(os.Stdout, wf.Name, plan, summary, scheduler.SummaryOptions{
+		summaries = append(summaries, workflowSummaryEntry{
+			workflowName: wf.Name,
+			plan:         plan,
+			summary:      summary,
+		})
+		if runErr != nil && firstRunErr == nil {
+			firstRunErr = runErr
+		}
+	}
+
+	// Render all workflow summaries together after every step, job, and workflow has finished.
+	for _, entry := range summaries {
+		scheduler.FormatSummaryWithOptions(os.Stdout, entry.workflowName, entry.plan, entry.summary, scheduler.SummaryOptions{
 			ShowMetrics:    !cfg.NoMetrics,
 			MetricsPerStep: cfg.MetricsPerStep,
 			Color:          !cfg.NoColor,
 		})
-		if runErr != nil {
-			return runErr
-		}
+	}
+	if firstRunErr != nil {
+		return firstRunErr
 	}
 
 	if !ranAny {
