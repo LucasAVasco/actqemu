@@ -21,10 +21,12 @@ import (
 	"github.com/LucasAVAsco/actqemu/internal/config"
 	"github.com/LucasAVAsco/actqemu/internal/events"
 	exprctx "github.com/LucasAVAsco/actqemu/internal/expression/context"
+	"github.com/LucasAVAsco/actqemu/internal/expression/evaluator"
 	"github.com/LucasAVAsco/actqemu/internal/logging"
 	"github.com/LucasAVAsco/actqemu/internal/runner/environment"
 	jobexec "github.com/LucasAVAsco/actqemu/internal/runner/job"
 	"github.com/LucasAVAsco/actqemu/internal/virtualization/qemu"
+	qemuimage "github.com/LucasAVAsco/actqemu/internal/virtualization/qemu/image"
 	"github.com/LucasAVAsco/actqemu/internal/workflow/discovery"
 	"github.com/LucasAVAsco/actqemu/internal/workflow/model"
 	"github.com/LucasAVAsco/actqemu/internal/workflow/planner"
@@ -399,6 +401,7 @@ func runWorkflows(ctx context.Context, cfg *config.Config) error {
 		})
 
 		ranAny = true
+		warnUnpreparedImages(os.Stderr, backend.ImageManager(), plan)
 		runArtStore := artifacts.NewStore(filepath.Join(cfg.ArtifactDir, fmt.Sprintf("run-%d", time.Now().UnixNano())))
 		localCacheStore := cache.NewStore(cfg.CacheDir)
 
@@ -460,6 +463,35 @@ func printWorkflowList(workflows []*model.Workflow) error {
 		}
 	}
 	return tw.Flush()
+}
+
+func warnUnpreparedImages(w io.Writer, imgMgr *qemuimage.Manager, plan *planner.Plan) {
+	if imgMgr == nil || plan == nil {
+		return
+	}
+	seen := make(map[string]bool)
+	for _, pj := range plan.Jobs {
+		label := pj.Job.PrimaryRunner()
+		if len(pj.Matrix) > 0 {
+			mCtx := exprctx.New()
+			mCtx.Matrix = pj.Matrix
+			if interp, err := evaluator.Interpolate(label, mCtx); err == nil && interp != "" {
+				label = interp
+			}
+		}
+		prepared, spec, err := imgMgr.IsPrepared(label)
+		if err != nil || prepared {
+			continue
+		}
+		if seen[spec.Name] {
+			continue
+		}
+		seen[spec.Name] = true
+		fmt.Fprintf(w, "[WARNING] Runner %q (%s) is using a stock cloud image (no prepared image found).\n", label, spec.Name)
+		fmt.Fprintf(w, "          Stock images boot slower and do not include Docker, Node.js, make, or build-essential.\n")
+		fmt.Fprintf(w, "          Prepare it once with:\n")
+		fmt.Fprintf(w, "            actqemu image prepare %s\n\n", spec.Name)
+	}
 }
 
 func matchesEvent(wf *model.Workflow, event string) bool {

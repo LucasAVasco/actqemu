@@ -73,6 +73,19 @@ func (m *Manager) PreparedPath(runnerLabel string) (string, Spec, error) {
 	return filepath.Join(m.cacheDir, PreparedFilename(spec)), spec, nil
 }
 
+// IsPrepared reports whether a pre-baked prepared image exists locally for runnerLabel.
+func (m *Manager) IsPrepared(runnerLabel string) (bool, Spec, error) {
+	p, spec, err := m.PreparedPath(runnerLabel)
+	if err != nil {
+		return false, Spec{}, err
+	}
+	info, err := os.Stat(p)
+	if err != nil || info.Size() == 0 {
+		return false, spec, nil
+	}
+	return true, spec, nil
+}
+
 // Ensure resolves runnerLabel and returns the prepared image if available,
 // otherwise downloads and verifies the stock cloud image.
 func (m *Manager) Ensure(ctx context.Context, runnerLabel string) (string, Spec, error) {

@@ -150,6 +150,9 @@ func TestConvertArgsAndPreparedImageManager(t *testing.T) {
 	if err != nil || resolved != prepPath {
 		t.Fatalf("Ensure = (%q, %v), want %q", resolved, err, prepPath)
 	}
+	if ok, _, err := mgr.IsPrepared("ubuntu-22.04"); err != nil || !ok {
+		t.Fatalf("IsPrepared = (%v, %v), want (true, nil)", ok, err)
+	}
 
 	listed, err := mgr.List()
 	if err != nil || len(listed) != 2 {
@@ -158,6 +161,9 @@ func TestConvertArgsAndPreparedImageManager(t *testing.T) {
 
 	if err := mgr.RemovePrepared("ubuntu-22.04"); err != nil {
 		t.Fatalf("RemovePrepared failed: %v", err)
+	}
+	if ok, _, err := mgr.IsPrepared("ubuntu-22.04"); err != nil || ok {
+		t.Fatalf("IsPrepared after remove = (%v, %v), want (false, nil)", ok, err)
 	}
 
 	// After removing prepared image, Ensure falls back to stock image.
