@@ -481,35 +481,46 @@ func runWorkflows(ctx context.Context, cfg *config.Config) error {
 		warnUnpreparedImages(os.Stderr, backend.ImageManager(), plan)
 		runArtStore := artifacts.NewStore(filepath.Join(cfg.ArtifactDir, fmt.Sprintf("run-%d", time.Now().UnixNano())))
 		localCacheStore := cache.NewStore(cfg.CacheDir)
+		var cacheServerURL, cacheServerToken string
+		if cacheSrv, cErr := cache.NewServer(localCacheStore); cErr != nil {
+			logger.Warn("failed starting local cache HTTP server; JS action caching will be unavailable", "error", cErr)
+		} else {
+			defer cacheSrv.Close()
+			cacheServerURL = cacheSrv.GuestURL()
+			cacheServerToken = cacheSrv.Token()
+			logger.Debug("local cache HTTP server started", "guest_url", cacheServerURL)
+		}
 
 		summary, runErr := scheduler.Run(ctx, plan, func(runCtx context.Context, pj *planner.PlannedJob, needs map[string]*exprctx.NeedContext) (*jobexec.Result, error) {
 			return executor.Run(runCtx, jobexec.Options{
-				Workflow:        wf,
-				Job:             pj.Job,
-				InstanceName:    pj.InstanceID,
-				Matrix:          pj.Matrix,
-				Needs:           needs,
-				WorkDir:         cfg.WorkDir,
-				EventName:       cfg.EventName,
-				EventPayload:    eventPayload,
-				Secrets:         cfg.Secrets,
-				Vars:            cfg.Vars,
-				CPUs:            cfg.CPUs,
-				MemoryMB:        cfg.MemoryMB,
-				DiskSize:        cfg.DiskSize,
-				SwapSize:        cfg.SwapSize,
-				RetainVM:        cfg.RetainVMs,
-				NoColor:         cfg.NoColor,
-				NoMetrics:       cfg.NoMetrics,
-				Verbose:         cfg.Verbose,
-				GuestAgentPath:  cfg.GuestAgentPath,
-				ActionCacheDir:  cfg.ActionCacheDir,
-				RuntimeCacheDir: cfg.RuntimeCacheDir,
-				ArtifactStore:   runArtStore,
-				CacheStore:      localCacheStore,
-				BootTimeout:     cfg.BootTimeout,
-				IncludeGitDir:   cfg.IncludeGitDir,
-				Output:          outWriter,
+				Workflow:         wf,
+				Job:              pj.Job,
+				InstanceName:     pj.InstanceID,
+				Matrix:           pj.Matrix,
+				Needs:            needs,
+				WorkDir:          cfg.WorkDir,
+				EventName:        cfg.EventName,
+				EventPayload:     eventPayload,
+				Secrets:          cfg.Secrets,
+				Vars:             cfg.Vars,
+				CPUs:             cfg.CPUs,
+				MemoryMB:         cfg.MemoryMB,
+				DiskSize:         cfg.DiskSize,
+				SwapSize:         cfg.SwapSize,
+				RetainVM:         cfg.RetainVMs,
+				NoColor:          cfg.NoColor,
+				NoMetrics:        cfg.NoMetrics,
+				Verbose:          cfg.Verbose,
+				GuestAgentPath:   cfg.GuestAgentPath,
+				ActionCacheDir:   cfg.ActionCacheDir,
+				RuntimeCacheDir:  cfg.RuntimeCacheDir,
+				ArtifactStore:    runArtStore,
+				CacheStore:       localCacheStore,
+				CacheServerURL:   cacheServerURL,
+				CacheServerToken: cacheServerToken,
+				BootTimeout:      cfg.BootTimeout,
+				IncludeGitDir:    cfg.IncludeGitDir,
+				Output:           outWriter,
 			})
 		}, scheduler.Options{
 			MaxConcurrent:  cfg.MaxParallel,

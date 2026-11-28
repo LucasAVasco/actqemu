@@ -35,34 +35,36 @@ type ClientFactory func(info virtualization.VMInfo) (guestclient.Client, error)
 
 // Options configures a single job execution.
 type Options struct {
-	Workflow        *model.Workflow
-	Job             *model.Job
-	InstanceName    string
-	Matrix          map[string]any
-	Needs           map[string]*exprctx.NeedContext
-	WorkDir         string
-	EventName       string
-	EventPayload    map[string]any
-	Secrets         map[string]string
-	Vars            map[string]string
-	CPUs            int
-	MemoryMB        int
-	DiskSize        string
-	SwapSize        string
-	RetainVM        bool
-	NoColor         bool
-	NoMetrics       bool
-	Verbose         bool
-	GuestAgentPath  string
-	ActionCacheDir  string
-	RuntimeCacheDir string
-	ActionResolver  *resolver.Resolver
-	NodeRuntime     jsaction.RuntimeProvisioner
-	ArtifactStore   *artifacts.Store
-	CacheStore      *cache.Store
-	BootTimeout     time.Duration
-	IncludeGitDir   bool
-	Output          io.Writer
+	Workflow         *model.Workflow
+	Job              *model.Job
+	InstanceName     string
+	Matrix           map[string]any
+	Needs            map[string]*exprctx.NeedContext
+	WorkDir          string
+	EventName        string
+	EventPayload     map[string]any
+	Secrets          map[string]string
+	Vars             map[string]string
+	CPUs             int
+	MemoryMB         int
+	DiskSize         string
+	SwapSize         string
+	RetainVM         bool
+	NoColor          bool
+	NoMetrics        bool
+	Verbose          bool
+	GuestAgentPath   string
+	ActionCacheDir   string
+	RuntimeCacheDir  string
+	ActionResolver   *resolver.Resolver
+	NodeRuntime      jsaction.RuntimeProvisioner
+	ArtifactStore    *artifacts.Store
+	CacheStore       *cache.Store
+	CacheServerURL   string
+	CacheServerToken string
+	BootTimeout      time.Duration
+	IncludeGitDir    bool
+	Output           io.Writer
 }
 
 // Result captures the overall outcome of a job execution.
@@ -343,10 +345,19 @@ func (e *Executor) Run(ctx context.Context, opts Options) (*Result, error) {
 	baseEnv["ACTQEMU"] = "true"
 	evalCtx.Env["ACTQEMU"] = "true"
 	evalCtx.Vars["ACTQEMU"] = "true"
+	if opts.CacheServerURL != "" && opts.CacheServerToken != "" {
+		baseEnv["ACTIONS_CACHE_URL"] = opts.CacheServerURL
+		baseEnv["ACTIONS_RESULTS_URL"] = opts.CacheServerURL
+		baseEnv["ACTIONS_CACHE_SERVICE_V2"] = "true"
+		baseEnv["ACTIONS_RUNTIME_TOKEN"] = opts.CacheServerToken
+	}
 
 	masker := commands.NewMasker()
 	for _, secretVal := range opts.Secrets {
 		masker.Add(secretVal)
+	}
+	if opts.CacheServerToken != "" {
+		masker.Add(opts.CacheServerToken)
 	}
 
 	nodeProvisioner := opts.NodeRuntime

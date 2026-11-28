@@ -10,21 +10,36 @@ type Command struct {
 }
 
 // ParseLine attempts to parse a single stdout line as a GitHub Actions workflow command.
+// Supports both modern "::command prop=val::message" and legacy "##[command prop=val]message" syntax.
 // Returns (cmd, true) if the line is a recognized workflow command, or (nil, false) otherwise.
 func ParseLine(line string) (*Command, bool) {
 	trimmed := strings.TrimSpace(line)
-	if !strings.HasPrefix(trimmed, "::") {
+
+	var header, rawMsg string
+	var propSep string
+
+	switch {
+	case strings.HasPrefix(trimmed, "::"):
+		rest := trimmed[2:]
+		endIdx := strings.Index(rest, "::")
+		if endIdx == -1 {
+			return nil, false
+		}
+		header = rest[:endIdx]
+		rawMsg = rest[endIdx+2:]
+		propSep = ","
+	case strings.HasPrefix(trimmed, "##["):
+		rest := trimmed[3:]
+		endIdx := strings.IndexByte(rest, ']')
+		if endIdx == -1 {
+			return nil, false
+		}
+		header = rest[:endIdx]
+		rawMsg = rest[endIdx+1:]
+		propSep = ";"
+	default:
 		return nil, false
 	}
-
-	rest := trimmed[2:]
-	endIdx := strings.Index(rest, "::")
-	if endIdx == -1 {
-		return nil, false
-	}
-
-	header := rest[:endIdx]
-	rawMsg := rest[endIdx+2:]
 
 	if header == "" {
 		return nil, false
@@ -44,7 +59,12 @@ func ParseLine(line string) (*Command, bool) {
 
 	props := make(map[string]string)
 	if propStr != "" {
-		for _, pair := range strings.Split(propStr, ",") {
+		// Legacy ##[cmd] may use ';' or ',' between properties.
+		pairs := strings.Split(propStr, propSep)
+		if propSep == ";" && len(pairs) == 1 && strings.Contains(propStr, ",") {
+			pairs = strings.Split(propStr, ",")
+		}
+		for _, pair := range pairs {
 			if eq := strings.IndexByte(pair, '='); eq != -1 {
 				k := strings.TrimSpace(pair[:eq])
 				v := unescapeProperty(strings.TrimSpace(pair[eq+1:]))

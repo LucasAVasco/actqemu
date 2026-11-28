@@ -24,6 +24,7 @@ const transferChunkSize = 256 * 1024
 // Entry represents a single cached archive stored on the host.
 type Entry struct {
 	Key         string    `json:"key"`
+	Version     string    `json:"version,omitempty"`
 	Hash        string    `json:"hash"`
 	ArchivePath string    `json:"archive_path"`
 	Size        int64     `json:"size"`
@@ -44,14 +45,23 @@ func NewStore(rootDir string) *Store {
 // each prefix in restoreKeys in order (selecting the most recently created entry).
 // Returns (entry, exactHit, found).
 func (s *Store) Lookup(key string, restoreKeys []string) (*Entry, bool, bool) {
+	return s.LookupWithVersion(key, restoreKeys, "")
+}
+
+// LookupWithVersion behaves like Lookup, additionally filtering by cache version when non-empty.
+func (s *Store) LookupWithVersion(key string, restoreKeys []string, version string) (*Entry, bool, bool) {
 	entries, err := s.List()
 	if err != nil || len(entries) == 0 {
 		return nil, false, false
 	}
 
+	versionMatches := func(entryVersion string) bool {
+		return version == "" || entryVersion == version
+	}
+
 	// Exact match first.
 	for i := range entries {
-		if entries[i].Key == key {
+		if entries[i].Key == key && versionMatches(entries[i].Version) {
 			cp := entries[i]
 			return &cp, true, true
 		}
@@ -64,7 +74,7 @@ func (s *Store) Lookup(key string, restoreKeys []string) (*Entry, bool, bool) {
 			continue
 		}
 		for i := range entries {
-			if strings.HasPrefix(entries[i].Key, prefix) {
+			if strings.HasPrefix(entries[i].Key, prefix) && versionMatches(entries[i].Version) {
 				cp := entries[i]
 				return &cp, false, true
 			}
@@ -72,6 +82,86 @@ func (s *Store) Lookup(key string, restoreKeys []string) (*Entry, bool, bool) {
 	}
 
 	return nil, false, false
+}
+
+// PutFile stores an already-created archive file on the host under (key, version).
+func (s *Store) PutFile(key, version, srcPath string) (*Entry, error) {
+	if strings.TrimSpace(key) == "" {
+		return nil, fmt.Errorf("cache key must not be empty")
+	}
+	if err := os.MkdirAll(s.RootDir, 0o755); err != nil {
+		return nil, fmt.Errorf("creating cache store dir: %w", err)
+	}
+
+	h := hashKeyVersion(key, version)
+	destPath := filepath.Join(s.RootDir, h+".cache")
+
+	tmpFile, err := os.CreateTemp(s.RootDir, ".cache-*.bin")
+	if err != nil {
+		return nil, err
+	}
+	tmpPath := tmpFile.Name()
+
+	src, err := os.Open(srcPath)
+	if err != nil {
+		_ = tmpFile.Close()
+		_ = os.Remove(tmpPath)
+		return nil, err
+	}
+	totalBytes, copyErr := io.Copy(tmpFile, src)
+	_ = src.Close()
+	closeErr := tmpFile.Close()
+	if copyErr != nil {
+		_ = os.Remove(tmpPath)
+		return nil, copyErr
+	}
+	if closeErr != nil {
+		_ = os.Remove(tmpPath)
+		return nil, closeErr
+	}
+	if err := os.Rename(tmpPath, destPath); err != nil {
+		_ = os.Remove(tmpPath)
+		return nil, err
+	}
+
+	entry := &Entry{
+		Key:         key,
+		Version:     version,
+		Hash:        h,
+		ArchivePath: destPath,
+		Size:        totalBytes,
+		CreatedAt:   time.Now().UTC(),
+	}
+	metaBytes, err := json.MarshalIndent(entry, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	if err := os.WriteFile(filepath.Join(s.RootDir, h+".meta.json"), metaBytes, 0o644); err != nil {
+		return nil, err
+	}
+	return entry, nil
+}
+
+// GetByHash loads a cached entry by its hash identifier.
+func (s *Store) GetByHash(hash string) (*Entry, bool) {
+	if hash == "" || filepath.Base(hash) != hash || strings.ContainsAny(hash, "/\\") {
+		return nil, false
+	}
+	data, err := os.ReadFile(filepath.Join(s.RootDir, hash+".meta.json"))
+	if err != nil {
+		return nil, false
+	}
+	var entry Entry
+	if err := json.Unmarshal(data, &entry); err != nil {
+		return nil, false
+	}
+	if entry.ArchivePath == "" {
+		return nil, false
+	}
+	if _, err := os.Stat(entry.ArchivePath); err != nil {
+		return nil, false
+	}
+	return &entry, true
 }
 
 // Save archives the specified paths from guestWorkspace inside the VM and saves them under key.
@@ -259,6 +349,7 @@ func (s *Store) List() ([]Entry, error) {
 func (s *Store) Invalidate(key string) error {
 	h := hashKey(key)
 	_ = os.Remove(filepath.Join(s.RootDir, h+".tar.gz"))
+	_ = os.Remove(filepath.Join(s.RootDir, h+".cache"))
 	err := os.Remove(filepath.Join(s.RootDir, h+".meta.json"))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -273,7 +364,11 @@ func (s *Store) Prune() (int, error) {
 		return 0, err
 	}
 	for _, e := range all {
+		if e.ArchivePath != "" {
+			_ = os.Remove(e.ArchivePath)
+		}
 		_ = os.Remove(filepath.Join(s.RootDir, e.Hash+".tar.gz"))
+		_ = os.Remove(filepath.Join(s.RootDir, e.Hash+".cache"))
 		_ = os.Remove(filepath.Join(s.RootDir, e.Hash+".meta.json"))
 	}
 	return len(all), nil
@@ -281,5 +376,13 @@ func (s *Store) Prune() (int, error) {
 
 func hashKey(key string) string {
 	sum := sha256.Sum256([]byte(key))
+	return hex.EncodeToString(sum[:12])
+}
+
+func hashKeyVersion(key, version string) string {
+	if version == "" {
+		return hashKey(key)
+	}
+	sum := sha256.Sum256([]byte(key + "\x00" + version))
 	return hex.EncodeToString(sum[:12])
 }
