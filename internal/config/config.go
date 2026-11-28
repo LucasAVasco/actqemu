@@ -26,6 +26,7 @@ type Config struct {
 	SwapSize        string
 	MaxParallel     int
 	RetainVMs       bool
+	NoColor         bool
 	Verbose         bool
 	ListOnly        bool
 	BootTimeout     time.Duration
@@ -82,6 +83,7 @@ func Default() (*Config, error) {
 		ArtifactDir:     filepath.Join(dataBase, "actqemu", "artifacts"),
 		VMStateDir:      filepath.Join(dataBase, "actqemu", "vms"),
 		IncludeGitDir:   false,
+		NoColor:         os.Getenv("NO_COLOR") != "",
 	}, nil
 }
 

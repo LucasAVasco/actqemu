@@ -142,6 +142,7 @@ func execute() error {
 	rootCmd.Flags().StringVar(&cfg.SwapSize, "swap-size", cfg.SwapSize, "Swap size allocated per VM (e.g. 2G, 4G, or 0 to disable)")
 	rootCmd.Flags().IntVar(&cfg.MaxParallel, "max-parallel", cfg.MaxParallel, "Maximum number of concurrent job VMs")
 	rootCmd.Flags().BoolVar(&cfg.RetainVMs, "retain-vms", false, "Keep VMs running and preserve disks after execution for debugging")
+	rootCmd.Flags().BoolVar(&cfg.NoColor, "no-color", cfg.NoColor, "Disable ANSI color highlighting on job error/warning prefixes")
 	rootCmd.Flags().BoolVarP(&cfg.Verbose, "verbose", "v", false, "Enable verbose debug logging")
 	rootCmd.Flags().StringVar(&cfg.GuestAgentPath, "guest-agent", "", "Path to compiled actqemu-guest-agent binary")
 	rootCmd.Flags().BoolVar(&cfg.IncludeGitDir, "include-git", false, "Include .git directory when transferring workspace")
@@ -422,6 +423,7 @@ func runWorkflows(ctx context.Context, cfg *config.Config) error {
 				DiskSize:        cfg.DiskSize,
 				SwapSize:        cfg.SwapSize,
 				RetainVM:        cfg.RetainVMs,
+				NoColor:         cfg.NoColor,
 				Verbose:         cfg.Verbose,
 				GuestAgentPath:  cfg.GuestAgentPath,
 				ActionCacheDir:  cfg.ActionCacheDir,

@@ -65,3 +65,29 @@ func TestPrefixedWriterConcurrentNoInterleaving(t *testing.T) {
 		}
 	}
 }
+
+func TestPrefixedWriterErrorAndWarningColors(t *testing.T) {
+	var colored bytes.Buffer
+	pw := NewPrefixedWriterWithColor(&colored, "test-job", true)
+	_, _ = pw.Write([]byte("normal output\n[error] something broke\n[FAILED] Step failed\n[warning] heads up\n"))
+
+	got := colored.String()
+	wantNormal := "[test-job] normal output\n"
+	wantErr1 := ansiErrorBg + "[test-job]" + ansiReset + " [error] something broke\n"
+	wantErr2 := ansiErrorBg + "[test-job]" + ansiReset + " [FAILED] Step failed\n"
+	wantWarn := ansiWarningBg + "[test-job]" + ansiReset + " [warning] heads up\n"
+
+	for _, want := range []string{wantNormal, wantErr1, wantErr2, wantWarn} {
+		if !strings.Contains(got, want) {
+			t.Errorf("colored output missing %q;\ngot:\n%q", want, got)
+		}
+	}
+
+	// Verify color=false emits plain text without ANSI escapes.
+	var plain bytes.Buffer
+	pwPlain := NewPrefixedWriterWithColor(&plain, "test-job", false)
+	_, _ = pwPlain.Write([]byte("[error] plain error\n[warning] plain warn\n"))
+	if strings.Contains(plain.String(), "\033[") {
+		t.Errorf("expected no ANSI codes when color=false, got %q", plain.String())
+	}
+}

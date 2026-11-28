@@ -49,6 +49,7 @@ type Options struct {
 	DiskSize        string
 	SwapSize        string
 	RetainVM        bool
+	NoColor         bool
 	Verbose         bool
 	GuestAgentPath  string
 	ActionCacheDir  string
@@ -140,7 +141,7 @@ func (e *Executor) Run(ctx context.Context, opts Options) (*Result, error) {
 	if displayJob == "" {
 		displayJob = opts.Job.DisplayName()
 	}
-	jobOut := logging.NewPrefixedWriter(rawOut, displayJob)
+	jobOut := logging.NewPrefixedWriterWithColor(rawOut, displayJob, !opts.NoColor)
 	defer jobOut.Flush()
 	out := io.Writer(jobOut)
 
