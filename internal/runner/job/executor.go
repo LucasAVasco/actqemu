@@ -469,6 +469,7 @@ func (e *Executor) Run(ctx context.Context, opts Options) (*Result, error) {
 			fmt.Fprintf(out, "\n--- Step %d/%d: %s [skipped] ---\n", i+1, len(opts.Job.Steps), masker.Mask(stepName))
 			skippedRes := &stepexec.Result{
 				ExecutionID: fmt.Sprintf("%s-step-%d", vm.ID(), i+1),
+				Name:        stepName,
 				Status:      stepexec.StatusSkipped,
 				Outcome:     stepexec.StatusSkipped,
 				Conclusion:  stepexec.StatusSkipped,
@@ -659,6 +660,9 @@ func (e *Executor) Run(ctx context.Context, opts Options) (*Result, error) {
 		_ = stdoutWriter.Flush()
 		_ = stderrWriter.Flush()
 		mergeStreamCommands(sRes, stdoutWriter)
+		if sRes != nil && sRes.Name == "" {
+			sRes.Name = stepName
+		}
 
 		res.StepResults = append(res.StepResults, sRes)
 		applyEnvAndPath(baseEnv, evalCtx, &pathPrepend, sRes)

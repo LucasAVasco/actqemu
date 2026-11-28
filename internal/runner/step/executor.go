@@ -41,6 +41,7 @@ type Context struct {
 // Result captures the result and side-effects of running a step.
 type Result struct {
 	ExecutionID  string
+	Name         string
 	Status       Status
 	Outcome      Status
 	Conclusion   Status

@@ -372,7 +372,7 @@ func runWorkflows(ctx context.Context, cfg *config.Config) error {
 		runArtStore := artifacts.NewStore(filepath.Join(cfg.ArtifactDir, fmt.Sprintf("run-%d", time.Now().UnixNano())))
 		localCacheStore := cache.NewStore(cfg.CacheDir)
 
-		_, err = scheduler.Run(ctx, plan, func(runCtx context.Context, pj *planner.PlannedJob, needs map[string]*exprctx.NeedContext) (*jobexec.Result, error) {
+		summary, runErr := scheduler.Run(ctx, plan, func(runCtx context.Context, pj *planner.PlannedJob, needs map[string]*exprctx.NeedContext) (*jobexec.Result, error) {
 			return executor.Run(runCtx, jobexec.Options{
 				Workflow:        wf,
 				Job:             pj.Job,
@@ -401,8 +401,9 @@ func runWorkflows(ctx context.Context, cfg *config.Config) error {
 			MaxConcurrent: cfg.MaxParallel,
 			BaseContext:   baseCtx,
 		})
-		if err != nil {
-			return err
+		scheduler.FormatSummary(os.Stdout, wf.Name, plan, summary)
+		if runErr != nil {
+			return runErr
 		}
 	}
 
