@@ -119,4 +119,15 @@ func TestFormatSummaryMetricsAndNoMetrics(t *testing.T) {
 	if strings.Contains(noMetrics.String(), "Memory:") {
 		t.Errorf("expected no metrics when ShowMetrics=false, got:\n%s", noMetrics.String())
 	}
+
+	// With Color=true vs Color=false (--no-color)
+	var colored, plain bytes.Buffer
+	FormatSummaryWithOptions(&colored, "CI", plan, summary, SummaryOptions{ShowMetrics: true, Color: true})
+	FormatSummaryWithOptions(&plain, "CI", plan, summary, SummaryOptions{ShowMetrics: true, Color: false})
+	if !strings.Contains(colored.String(), "\033[") {
+		t.Errorf("expected ANSI escape sequences when Color=true, got:\n%s", colored.String())
+	}
+	if strings.Contains(plain.String(), "\033[") {
+		t.Errorf("expected no ANSI escape sequences when Color=false, got:\n%s", plain.String())
+	}
 }

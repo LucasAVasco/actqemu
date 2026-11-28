@@ -29,7 +29,7 @@ If `[event]` is omitted, `push` is used by default.
 | `--metrics-per-step` | | `false` | Show VM resource usage metrics per step in addition to per job |
 | `--no-metrics` | | `false` | Disable VM resource usage collection and display in the summary |
 | `--retain-vms` | | `false` | Keep VMs running and preserve disks after execution for debugging |
-| `--no-color` | | `false` | Disable ANSI red/yellow background highlighting on error/warning job prefixes |
+| `--no-color` | | `false` | Disable ANSI color output in job logs and execution summary |
 | `--verbose` | `-v` | `false` | Enable debug logging and `::debug::` workflow commands |
 | `--guest-agent <path>` | | auto | Path to compiled `actqemu-guest-agent` binary |
 | `--include-git` | | `false` | Include `.git` directory during workspace transfer |

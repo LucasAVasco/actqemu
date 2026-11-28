@@ -209,7 +209,7 @@ func execute() error {
 	rootCmd.Flags().BoolVar(&perStepFlag, "metrics-per-step", cfg.MetricsPerStep, "Show VM resource usage metrics per step in addition to per job")
 	rootCmd.Flags().BoolVar(&noMetrFlag, "no-metrics", cfg.NoMetrics, "Disable VM resource usage collection and display in the summary")
 	rootCmd.Flags().BoolVar(&retainFlag, "retain-vms", false, "Keep VMs running and preserve disks after execution for debugging")
-	rootCmd.Flags().BoolVar(&noColorFlag, "no-color", cfg.NoColor, "Disable ANSI color highlighting on job error/warning prefixes")
+	rootCmd.Flags().BoolVar(&noColorFlag, "no-color", cfg.NoColor, "Disable ANSI color output in job logs and execution summary")
 	rootCmd.Flags().BoolVarP(&verboseFlag, "verbose", "v", false, "Enable verbose debug logging")
 	rootCmd.Flags().StringVar(&agentFlag, "guest-agent", "", "Path to compiled actqemu-guest-agent binary")
 	rootCmd.Flags().BoolVar(&incGitFlag, "include-git", false, "Include .git directory when transferring workspace")
@@ -530,6 +530,7 @@ func runWorkflows(ctx context.Context, cfg *config.Config) error {
 		scheduler.FormatSummaryWithOptions(os.Stdout, wf.Name, plan, summary, scheduler.SummaryOptions{
 			ShowMetrics:    !cfg.NoMetrics,
 			MetricsPerStep: cfg.MetricsPerStep,
+			Color:          !cfg.NoColor,
 		})
 		if runErr != nil {
 			return runErr

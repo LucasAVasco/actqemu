@@ -64,7 +64,7 @@
     "no-color": {
       "type": "boolean",
       "default": false,
-      "description": "Disable ANSI color highlighting on job error/warning prefixes."
+      "description": "Disable ANSI color output in job logs and execution summary."
     },
     "verbose": {
       "type": "boolean",

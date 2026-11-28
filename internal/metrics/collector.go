@@ -354,9 +354,19 @@ func (c *Collector) takeSample(ctx context.Context) *guestv1.ResourceUsageRespon
 	return snap
 }
 
+const (
+	ansiReset   = "\033[0m"
+	ansiDim     = "\033[2m"
+	ansiCyan    = "\033[36m"
+	ansiGreen   = "\033[32m"
+	ansiYellow  = "\033[33m"
+	ansiBoldRed = "\033[1;31m"
+)
+
 type metricCell struct {
 	valPart   string
 	pctStr    string
+	pctVal    float64
 	hasParens bool
 }
 
@@ -368,23 +378,49 @@ type metricRow struct {
 	extraCol  string
 }
 
-// FormatSummary writes a readable multi-line VM resource usage block with indent.
+// FormatSummary writes a plain (no-color) multi-line VM resource usage block with indent.
+func FormatSummary(w io.Writer, indent string, s *Summary) {
+	FormatSummaryWithColor(w, indent, s, false)
+}
+
+// FormatSummaryWithColor writes a readable multi-line VM resource usage block with indent.
 // Metric rows (Memory, Swap, Disk, CPU) are aligned by their percentages, brackets,
 // and '|' separator columns, while PerCPU is intentionally left unaligned.
-func FormatSummary(w io.Writer, indent string, s *Summary) {
+// When color is true, ANSI styling is applied without affecting column alignment.
+func FormatSummaryWithColor(w io.Writer, indent string, s *Summary, color bool) {
 	if w == nil || s == nil {
 		return
+	}
+
+	paint := func(code, text string) string {
+		if !color || code == "" || text == "" {
+			return text
+		}
+		return code + text + ansiReset
+	}
+	pctCode := func(pct float64) string {
+		switch {
+		case pct >= 85.0:
+			return ansiBoldRed
+		case pct >= 65.0:
+			return ansiYellow
+		default:
+			return ansiGreen
+		}
 	}
 
 	var rows []metricRow
 
 	if s.Memory.Samples > 0 {
+		minPct := s.Memory.Pct(s.Memory.Min)
+		avgPct := s.Memory.Pct(s.Memory.Avg())
+		maxPct := s.Memory.Pct(s.Memory.Max)
 		rows = append(rows, metricRow{
 			label: "Memory:",
 			cells: [3]metricCell{
-				{valPart: "min " + FormatBytes(s.Memory.Min), pctStr: fmt.Sprintf("%.1f%%", s.Memory.Pct(s.Memory.Min)), hasParens: true},
-				{valPart: "avg " + FormatBytes(s.Memory.Avg()), pctStr: fmt.Sprintf("%.1f%%", s.Memory.Pct(s.Memory.Avg())), hasParens: true},
-				{valPart: "max " + FormatBytes(s.Memory.Max), pctStr: fmt.Sprintf("%.1f%%", s.Memory.Pct(s.Memory.Max)), hasParens: true},
+				{valPart: "min " + FormatBytes(s.Memory.Min), pctStr: fmt.Sprintf("%.1f%%", minPct), pctVal: minPct, hasParens: true},
+				{valPart: "avg " + FormatBytes(s.Memory.Avg()), pctStr: fmt.Sprintf("%.1f%%", avgPct), pctVal: avgPct, hasParens: true},
+				{valPart: "max " + FormatBytes(s.Memory.Max), pctStr: fmt.Sprintf("%.1f%%", maxPct), pctVal: maxPct, hasParens: true},
 			},
 			totalPart: fmt.Sprintf("[total %s]", FormatBytes(s.Memory.Total)),
 		})
@@ -397,12 +433,15 @@ func FormatSummary(w io.Writer, indent string, s *Summary) {
 				raw:   "disabled (0 B)",
 			})
 		} else {
+			minPct := s.Swap.Pct(s.Swap.Min)
+			avgPct := s.Swap.Pct(s.Swap.Avg())
+			maxPct := s.Swap.Pct(s.Swap.Max)
 			rows = append(rows, metricRow{
 				label: "Swap:",
 				cells: [3]metricCell{
-					{valPart: "min " + FormatBytes(s.Swap.Min), pctStr: fmt.Sprintf("%.1f%%", s.Swap.Pct(s.Swap.Min)), hasParens: true},
-					{valPart: "avg " + FormatBytes(s.Swap.Avg()), pctStr: fmt.Sprintf("%.1f%%", s.Swap.Pct(s.Swap.Avg())), hasParens: true},
-					{valPart: "max " + FormatBytes(s.Swap.Max), pctStr: fmt.Sprintf("%.1f%%", s.Swap.Pct(s.Swap.Max)), hasParens: true},
+					{valPart: "min " + FormatBytes(s.Swap.Min), pctStr: fmt.Sprintf("%.1f%%", minPct), pctVal: minPct, hasParens: true},
+					{valPart: "avg " + FormatBytes(s.Swap.Avg()), pctStr: fmt.Sprintf("%.1f%%", avgPct), pctVal: avgPct, hasParens: true},
+					{valPart: "max " + FormatBytes(s.Swap.Max), pctStr: fmt.Sprintf("%.1f%%", maxPct), pctVal: maxPct, hasParens: true},
 				},
 				totalPart: fmt.Sprintf("[total %s]", FormatBytes(s.Swap.Total)),
 			})
@@ -410,6 +449,9 @@ func FormatSummary(w io.Writer, indent string, s *Summary) {
 	}
 
 	if s.Disk.Samples > 0 {
+		minPct := s.Disk.Pct(s.Disk.Min)
+		avgPct := s.Disk.Pct(s.Disk.Avg())
+		maxPct := s.Disk.Pct(s.Disk.Max)
 		delta := int64(s.DiskAfterBytes) - int64(s.DiskBeforeBytes)
 		deltaSign := "+"
 		absDelta := uint64(delta)
@@ -420,9 +462,9 @@ func FormatSummary(w io.Writer, indent string, s *Summary) {
 		rows = append(rows, metricRow{
 			label: "Disk:",
 			cells: [3]metricCell{
-				{valPart: "min " + FormatBytes(s.Disk.Min), pctStr: fmt.Sprintf("%.1f%%", s.Disk.Pct(s.Disk.Min)), hasParens: true},
-				{valPart: "avg " + FormatBytes(s.Disk.Avg()), pctStr: fmt.Sprintf("%.1f%%", s.Disk.Pct(s.Disk.Avg())), hasParens: true},
-				{valPart: "max " + FormatBytes(s.Disk.Max), pctStr: fmt.Sprintf("%.1f%%", s.Disk.Pct(s.Disk.Max)), hasParens: true},
+				{valPart: "min " + FormatBytes(s.Disk.Min), pctStr: fmt.Sprintf("%.1f%%", minPct), pctVal: minPct, hasParens: true},
+				{valPart: "avg " + FormatBytes(s.Disk.Avg()), pctStr: fmt.Sprintf("%.1f%%", avgPct), pctVal: avgPct, hasParens: true},
+				{valPart: "max " + FormatBytes(s.Disk.Max), pctStr: fmt.Sprintf("%.1f%%", maxPct), pctVal: maxPct, hasParens: true},
 			},
 			totalPart: fmt.Sprintf("[total %s]", FormatBytes(s.Disk.Total)),
 			extraCol: fmt.Sprintf("before %s -> after %s (%s%s)",
@@ -446,16 +488,16 @@ func FormatSummary(w io.Writer, indent string, s *Summary) {
 		rows = append(rows, metricRow{
 			label: "CPU:",
 			cells: [3]metricCell{
-				{valPart: "min", pctStr: fmt.Sprintf("%.1f%%", s.CPUAll.Min)},
-				{valPart: "avg", pctStr: fmt.Sprintf("%.1f%%", s.CPUAll.Avg())},
-				{valPart: "max", pctStr: fmt.Sprintf("%.1f%%", s.CPUAll.Max)},
+				{valPart: "min", pctStr: fmt.Sprintf("%.1f%%", s.CPUAll.Min), pctVal: s.CPUAll.Min},
+				{valPart: "avg", pctStr: fmt.Sprintf("%.1f%%", s.CPUAll.Avg()), pctVal: s.CPUAll.Avg()},
+				{valPart: "max", pctStr: fmt.Sprintf("%.1f%%", s.CPUAll.Max), pctVal: s.CPUAll.Max},
 			},
 			totalPart: fmt.Sprintf("[%s]", totalLabel),
 			extraCol:  fmt.Sprintf("before %s", beforeStr),
 		})
 	}
 
-	// Compute per-column value and percentage widths across all structured rows.
+	// Compute per-column value and percentage widths on plain text across all structured rows.
 	var valWidth, pctWidth [3]int
 	var anyParens [3]bool
 	for _, r := range rows {
@@ -476,57 +518,72 @@ func FormatSummary(w io.Writer, indent string, s *Summary) {
 		}
 	}
 
-	// Render the 3 aligned stat columns plus optional 4th column, and compute col 2 width for '|'.
-	renderedCols := make([][]string, len(rows))
+	// Render plain (for exact width calculation) and colored versions of each column.
+	plainCols := make([][]string, len(rows))
+	colorCols := make([][]string, len(rows))
 	var colWidths [3]int
 	for i, r := range rows {
 		if r.raw != "" {
 			continue
 		}
-		cols := make([]string, 3, 4)
+		pCols := make([]string, 3, 4)
+		cCols := make([]string, 3, 4)
 		for j := 0; j < 3; j++ {
 			c := r.cells[j]
+			valPadded := fmt.Sprintf("%-*s", valWidth[j], c.valPart)
+			pctPadded := fmt.Sprintf("%*s", pctWidth[j], c.pctStr)
+			pctColored := paint(pctCode(c.pctVal), pctPadded)
 			switch {
 			case c.hasParens:
-				cols[j] = fmt.Sprintf("%-*s (%*s)", valWidth[j], c.valPart, pctWidth[j], c.pctStr)
+				pCols[j] = fmt.Sprintf("%s (%s)", valPadded, pctPadded)
+				cCols[j] = fmt.Sprintf("%s (%s)", valPadded, pctColored)
 			case anyParens[j]:
-				cols[j] = fmt.Sprintf("%-*s  %*s ", valWidth[j], c.valPart, pctWidth[j], c.pctStr)
+				pCols[j] = fmt.Sprintf("%s  %s ", valPadded, pctPadded)
+				cCols[j] = fmt.Sprintf("%s  %s ", valPadded, pctColored)
 			default:
-				cols[j] = fmt.Sprintf("%-*s %*s", valWidth[j], c.valPart, pctWidth[j], c.pctStr)
+				pCols[j] = fmt.Sprintf("%s %s", valPadded, pctPadded)
+				cCols[j] = fmt.Sprintf("%s %s", valPadded, pctColored)
 			}
 		}
 		if r.totalPart != "" {
-			cols[2] = cols[2] + " " + r.totalPart
+			pCols[2] = pCols[2] + " " + r.totalPart
+			cCols[2] = cCols[2] + " " + paint(ansiDim, r.totalPart)
 		}
 		if r.extraCol != "" {
-			cols = append(cols, r.extraCol)
+			pCols = append(pCols, r.extraCol)
+			cCols = append(cCols, paint(ansiDim, r.extraCol))
 		}
 		for j := 0; j < 3; j++ {
-			if len(cols[j]) > colWidths[j] {
-				colWidths[j] = len(cols[j])
+			if len(pCols[j]) > colWidths[j] {
+				colWidths[j] = len(pCols[j])
 			}
 		}
-		renderedCols[i] = cols
+		plainCols[i] = pCols
+		colorCols[i] = cCols
 	}
 
+	pipeSep := " " + paint(ansiDim, "|") + " "
 	for i, r := range rows {
+		labelStr := paint(ansiCyan, fmt.Sprintf("%-7s", r.label))
 		if r.raw != "" {
-			fmt.Fprintf(w, "%s%-7s %s\n", indent, r.label, r.raw)
+			fmt.Fprintf(w, "%s%s %s\n", indent, labelStr, paint(ansiDim, r.raw))
 			continue
 		}
-		cols := renderedCols[i]
+		pCols := plainCols[i]
+		cCols := colorCols[i]
 		var b strings.Builder
-		for j, col := range cols {
+		for j := range cCols {
 			if j > 0 {
-				b.WriteString(" | ")
+				b.WriteString(pipeSep)
 			}
-			if j < len(cols)-1 {
-				fmt.Fprintf(&b, "%-*s", colWidths[j], col)
-			} else {
-				b.WriteString(col)
+			b.WriteString(cCols[j])
+			if j < len(cCols)-1 {
+				if pad := colWidths[j] - len(pCols[j]); pad > 0 {
+					b.WriteString(strings.Repeat(" ", pad))
+				}
 			}
 		}
-		fmt.Fprintf(w, "%s%-7s %s\n", indent, r.label, b.String())
+		fmt.Fprintf(w, "%s%s %s\n", indent, labelStr, b.String())
 	}
 
 	if (s.CPUAll.Samples > 0 || s.HasCPUBefore) && len(s.PerCPU) > 0 {
@@ -540,7 +597,12 @@ func FormatSummary(w io.Writer, indent string, s *Summary) {
 			r := s.PerCPU[id]
 			parts = append(parts, fmt.Sprintf("vCPU%d %.1f/%.1f/%.1f%%", id, r.Min, r.Avg(), r.Max))
 		}
-		fmt.Fprintf(w, "%s%-7s %s (min/avg/max)\n", indent, "PerCPU:", strings.Join(parts, " | "))
+		fmt.Fprintf(w, "%s%s %s %s\n",
+			indent,
+			paint(ansiCyan, fmt.Sprintf("%-7s", "PerCPU:")),
+			strings.Join(parts, pipeSep),
+			paint(ansiDim, "(min/avg/max)"),
+		)
 	}
 }
 

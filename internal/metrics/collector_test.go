@@ -3,6 +3,7 @@ package metrics
 import (
 	"bytes"
 	"context"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -241,5 +242,39 @@ func TestFormatSummaryAlignment(t *testing.T) {
 		memPipes[1] != diskPipes[1] || diskPipes[1] != cpuPipes[1] ||
 		diskPipes[2] != cpuPipes[2] {
 		t.Errorf("misaligned pipes with disabled swap:\n%s", buf.String())
+	}
+}
+
+func TestFormatSummaryWithColorPreservesAlignment(t *testing.T) {
+	const gib = 1024 * 1024 * 1024
+	s := &Summary{
+		Memory:          RangeBytes{Total: 4 * gib, Min: gib, Max: 3800 * 1024 * 1024, Sum: 4800 * 1024 * 1024, Samples: 2},
+		Swap:            RangeBytes{Total: 2 * gib, Min: 0, Max: gib, Sum: gib, Samples: 2},
+		Disk:            RangeBytes{Total: 20 * gib, Min: 5 * gib, Max: 14 * gib, Sum: 19 * gib, Samples: 2},
+		DiskBeforeBytes: 5 * gib,
+		DiskAfterBytes:  14 * gib,
+		CPUAll:          RangePct{Min: 15.0, Max: 92.0, Sum: 107.0, Samples: 2},
+		CPUBeforePct:    5.0,
+		HasCPUBefore:    true,
+		PerCPU: map[uint32]*RangePct{
+			0: {Min: 15.0, Max: 92.0, Sum: 107.0, Samples: 2},
+		},
+	}
+
+	var plain, colored bytes.Buffer
+	FormatSummaryWithColor(&plain, "  ", s, false)
+	FormatSummaryWithColor(&colored, "  ", s, true)
+
+	if strings.Contains(plain.String(), "\033[") {
+		t.Fatalf("expected no ANSI codes in plain output, got:\n%s", plain.String())
+	}
+	if !strings.Contains(colored.String(), "\033[") {
+		t.Fatalf("expected ANSI codes in colored output, got:\n%s", colored.String())
+	}
+
+	ansiRe := regexp.MustCompile(`\x1b\[[0-9;]*m`)
+	stripped := ansiRe.ReplaceAllString(colored.String(), "")
+	if stripped != plain.String() {
+		t.Fatalf("stripped colored output differs from plain output:\n--- plain ---\n%s\n--- stripped ---\n%s", plain.String(), stripped)
 	}
 }
