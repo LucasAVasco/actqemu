@@ -150,3 +150,50 @@ func TestSchedulerActqemuJobCondition(t *testing.T) {
 		t.Errorf("ran jobs = %v, want [actqemu-only]", ran)
 	}
 }
+
+func TestSchedulerAbortOnFailure(t *testing.T) {
+	wf := &model.Workflow{
+		Name:     "AbortOnFail",
+		JobOrder: []string{"failer", "sibling", "queued"},
+		Jobs: map[string]*model.Job{
+			"failer":  {ID: "failer", RunsOn: []string{"ubuntu-24.04"}},
+			"sibling": {ID: "sibling", RunsOn: []string{"ubuntu-24.04"}},
+			"queued":  {ID: "queued", RunsOn: []string{"ubuntu-24.04"}, Needs: []string{"sibling"}},
+		},
+	}
+	plan, err := planner.BuildPlan(wf, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	siblingStarted := make(chan struct{})
+	summary, err := Run(context.Background(), plan, func(ctx context.Context, pj *planner.PlannedJob, _ map[string]*exprctx.NeedContext) (*jobexec.Result, error) {
+		switch pj.JobID {
+		case "sibling":
+			close(siblingStarted)
+			<-ctx.Done()
+			return &jobexec.Result{JobID: pj.JobID, Status: stepexec.StatusAborted}, nil
+		case "failer":
+			<-siblingStarted
+			return &jobexec.Result{JobID: pj.JobID, Status: stepexec.StatusFailure, Err: errors.New("root cause")}, errors.New("root cause")
+		default:
+			return &jobexec.Result{JobID: pj.JobID, Status: stepexec.StatusSuccess}, nil
+		}
+	}, Options{MaxConcurrent: 2, AbortOnFailure: true})
+
+	if err == nil || !summary.Failed {
+		t.Fatal("expected scheduler failure")
+	}
+	if summary.Results["failer"].Status != stepexec.StatusFailure {
+		t.Errorf("failer = %s, want failure", summary.Results["failer"].Status)
+	}
+	if summary.Results["sibling"].Status != stepexec.StatusAborted {
+		t.Errorf("sibling = %s, want aborted", summary.Results["sibling"].Status)
+	}
+	if summary.Results["queued"].Status != stepexec.StatusSkipped {
+		t.Errorf("queued = %s, want skipped", summary.Results["queued"].Status)
+	}
+	if len(summary.Errors) != 1 {
+		t.Errorf("expected only 1 failure error (root cause), got %d: %v", len(summary.Errors), summary.Errors)
+	}
+}

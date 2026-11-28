@@ -25,6 +25,7 @@ type Config struct {
 	DiskSize        string
 	SwapSize        string
 	MaxParallel     int
+	AbortOnFailure  bool
 	RetainVMs       bool
 	NoColor         bool
 	Verbose         bool

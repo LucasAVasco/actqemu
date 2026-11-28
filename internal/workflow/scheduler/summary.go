@@ -28,7 +28,7 @@ func FormatSummary(w io.Writer, workflowName string, plan *planner.Plan, summary
 	}
 	fmt.Fprintf(w, "%s\n", sep)
 
-	var succeeded, failed, skipped, cancelled int
+	var succeeded, failed, aborted, skipped, cancelled int
 
 	for _, pj := range plan.Jobs {
 		res, ok := summary.Results[pj.InstanceID]
@@ -47,6 +47,9 @@ func FormatSummary(w io.Writer, workflowName string, plan *planner.Plan, summary
 		case stepexec.StatusSuccess:
 			succeeded++
 			fmt.Fprintf(w, "[PASS]   %s%s\n", pj.InstanceID, dur)
+		case stepexec.StatusAborted:
+			aborted++
+			fmt.Fprintf(w, "[ABORT]  %s%s\n", pj.InstanceID, dur)
 		case stepexec.StatusSkipped:
 			skipped++
 			fmt.Fprintf(w, "[SKIP]   %s\n", pj.InstanceID)
@@ -75,7 +78,11 @@ func FormatSummary(w io.Writer, workflowName string, plan *planner.Plan, summary
 	}
 
 	fmt.Fprintf(w, "%s\n", dash)
-	totals := fmt.Sprintf("Total: %d succeeded, %d failed, %d skipped", succeeded, failed, skipped)
+	totals := fmt.Sprintf("Total: %d succeeded, %d failed", succeeded, failed)
+	if aborted > 0 {
+		totals += fmt.Sprintf(", %d aborted", aborted)
+	}
+	totals += fmt.Sprintf(", %d skipped", skipped)
 	if cancelled > 0 {
 		totals += fmt.Sprintf(", %d cancelled", cancelled)
 	}

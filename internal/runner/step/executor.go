@@ -22,6 +22,7 @@ type Status string
 const (
 	StatusSuccess   Status = "success"
 	StatusFailure   Status = "failure"
+	StatusAborted   Status = "aborted"
 	StatusSkipped   Status = "skipped"
 	StatusCancelled Status = "cancelled"
 )
@@ -191,6 +192,13 @@ func (e *Executor) Run(ctx context.Context, st *model.Step, sctx Context) (*Resu
 	}
 
 	if err != nil {
+		if ctx.Err() != nil {
+			res.Status = StatusAborted
+			res.Outcome = StatusAborted
+			res.Conclusion = StatusAborted
+			res.Err = ctx.Err()
+			return res, ctx.Err()
+		}
 		res.Err = err
 		if st.ContinueOnError {
 			res.Conclusion = StatusSuccess

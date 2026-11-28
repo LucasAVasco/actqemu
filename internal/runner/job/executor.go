@@ -466,6 +466,17 @@ func (e *Executor) Run(ctx context.Context, opts Options) (*Result, error) {
 		if ctx.Err() != nil {
 			evalCtx.Cancelled = true
 			evalCtx.JobStatus = "cancelled"
+			stepName, _ := evaluator.Interpolate(st.DisplayName(i), evalCtx)
+			fmt.Fprintf(out, "\n--- Step %d/%d: %s [skipped] ---\n", i+1, len(opts.Job.Steps), masker.Mask(stepName))
+			skippedRes := &stepexec.Result{
+				ExecutionID: fmt.Sprintf("%s-step-%d", vm.ID(), i+1),
+				Name:        stepName,
+				Status:      stepexec.StatusSkipped,
+				Outcome:     stepexec.StatusSkipped,
+				Conclusion:  stepexec.StatusSkipped,
+			}
+			res.StepResults = append(res.StepResults, skippedRes)
+			continue
 		}
 
 		shouldRun, err := evaluator.EvalCondition(st.If, evalCtx)
@@ -687,6 +698,17 @@ func (e *Executor) Run(ctx context.Context, opts Options) (*Result, error) {
 		}
 
 		if runErr != nil {
+			if ctx.Err() != nil {
+				if sRes != nil {
+					sRes.Status = stepexec.StatusAborted
+					sRes.Outcome = stepexec.StatusAborted
+					sRes.Conclusion = stepexec.StatusAborted
+				}
+				fmt.Fprintf(out, "\n[ABORTED] Step %q\n", masker.Mask(stepName))
+				evalCtx.Cancelled = true
+				evalCtx.JobStatus = "cancelled"
+				continue
+			}
 			fmt.Fprintf(out, "\n[FAILED] Step %q: %v\n", masker.Mask(stepName), runErr)
 			if firstFailureErr == nil {
 				firstFailureErr = fmt.Errorf("step %q failed: %w", stepName, runErr)
@@ -772,6 +794,10 @@ func (e *Executor) Run(ctx context.Context, opts Options) (*Result, error) {
 		res.Status = stepexec.StatusFailure
 		res.Err = firstFailureErr
 		return res, firstFailureErr
+	}
+	if ctx.Err() != nil {
+		res.Status = stepexec.StatusAborted
+		return res, nil
 	}
 
 	res.Status = stepexec.StatusSuccess

@@ -17,8 +17,9 @@ type RunnerFunc func(ctx context.Context, pj *planner.PlannedJob, needs map[stri
 
 // Options configures workflow scheduling.
 type Options struct {
-	MaxConcurrent int
-	BaseContext   *exprctx.EvalContext
+	MaxConcurrent  int
+	AbortOnFailure bool
+	BaseContext    *exprctx.EvalContext
 }
 
 // Summary aggregates results across all planned jobs in a workflow run.
@@ -37,6 +38,9 @@ func Run(ctx context.Context, plan *planner.Plan, runner RunnerFunc, opts Option
 	}
 	globalSem := make(chan struct{}, maxConc)
 
+	runCtx, runCancel := context.WithCancel(ctx)
+	defer runCancel()
+
 	// Group PlannedJobs by logical JobID so we know when all matrix instances of a job finish.
 	groupCount := make(map[string]int)
 	groupSem := make(map[string]chan struct{})
@@ -46,7 +50,7 @@ func Run(ctx context.Context, plan *planner.Plan, runner RunnerFunc, opts Option
 	for _, pj := range plan.Jobs {
 		groupCount[pj.JobID]++
 		if _, ok := groupCtx[pj.JobID]; !ok {
-			gCtx, gCancel := context.WithCancel(ctx)
+			gCtx, gCancel := context.WithCancel(runCtx)
 			groupCtx[pj.JobID] = gCtx
 			groupCancel[pj.JobID] = gCancel
 			if pj.Job.Strategy != nil && pj.Job.Strategy.MaxParallel > 0 {
@@ -74,7 +78,7 @@ func Run(ctx context.Context, plan *planner.Plan, runner RunnerFunc, opts Option
 		defer mu.Unlock()
 
 		summary.Results[pj.InstanceID] = res
-		if runErr != nil {
+		if runErr != nil && res.Status == stepexec.StatusFailure {
 			summary.Failed = true
 			summary.Errors = append(summary.Errors, fmt.Errorf("job %q: %w", pj.InstanceID, runErr))
 		}
@@ -147,12 +151,22 @@ func Run(ctx context.Context, plan *planner.Plan, runner RunnerFunc, opts Option
 			}
 			if !shouldRun {
 				status := stepexec.StatusSkipped
-				if evalCtx.Cancelled {
+				if evalCtx.Cancelled && !opts.AbortOnFailure {
 					status = stepexec.StatusCancelled
 				}
 				recordInstance(pj, &jobexec.Result{
 					JobID:   pj.JobID,
 					Status:  status,
+					Outputs: map[string]string{},
+				}, nil)
+				return
+			}
+
+			// If run was aborted before this job ever acquired a slot, skip it cleanly.
+			if opts.AbortOnFailure && runCtx.Err() != nil {
+				recordInstance(pj, &jobexec.Result{
+					JobID:   pj.JobID,
+					Status:  stepexec.StatusSkipped,
 					Outputs: map[string]string{},
 				}, nil)
 				return
@@ -164,9 +178,13 @@ func Run(ctx context.Context, plan *planner.Plan, runner RunnerFunc, opts Option
 				case sem <- struct{}{}:
 					defer func() { <-sem }()
 				case <-groupCtx[pj.JobID].Done():
+					status := stepexec.StatusCancelled
+					if opts.AbortOnFailure && runCtx.Err() != nil {
+						status = stepexec.StatusSkipped
+					}
 					recordInstance(pj, &jobexec.Result{
 						JobID:   pj.JobID,
-						Status:  stepexec.StatusCancelled,
+						Status:  status,
 						Outputs: map[string]string{},
 					}, nil)
 					return
@@ -176,9 +194,13 @@ func Run(ctx context.Context, plan *planner.Plan, runner RunnerFunc, opts Option
 			case globalSem <- struct{}{}:
 				defer func() { <-globalSem }()
 			case <-groupCtx[pj.JobID].Done():
+				status := stepexec.StatusCancelled
+				if opts.AbortOnFailure && runCtx.Err() != nil {
+					status = stepexec.StatusSkipped
+				}
 				recordInstance(pj, &jobexec.Result{
 					JobID:   pj.JobID,
-					Status:  stepexec.StatusCancelled,
+					Status:  status,
 					Outputs: map[string]string{},
 				}, nil)
 				return
@@ -186,15 +208,27 @@ func Run(ctx context.Context, plan *planner.Plan, runner RunnerFunc, opts Option
 
 			res, err := runner(groupCtx[pj.JobID], pj, needsSnapshot)
 			if res == nil {
+				status := stepexec.StatusFailure
+				if opts.AbortOnFailure && runCtx.Err() != nil && err != nil {
+					status = stepexec.StatusAborted
+					err = nil
+				}
 				res = &jobexec.Result{
 					JobID:   pj.JobID,
-					Status:  stepexec.StatusFailure,
+					Status:  status,
 					Outputs: map[string]string{},
 					Err:     err,
 				}
+			} else if res.Status == stepexec.StatusAborted {
+				err = nil
 			}
-			if err != nil && pj.Job.Strategy.IsFailFast() {
-				groupCancel[pj.JobID]()
+			if err != nil {
+				if opts.AbortOnFailure {
+					runCancel()
+				}
+				if pj.Job.Strategy.IsFailFast() {
+					groupCancel[pj.JobID]()
+				}
 			}
 			recordInstance(pj, res, err)
 		}()
