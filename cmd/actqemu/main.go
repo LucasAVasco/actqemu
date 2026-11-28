@@ -333,34 +333,41 @@ func execute() error {
 		},
 	}
 
-	var prepareForce bool
+	var (
+		prepareForce  bool
+		prepareCPUs   int
+		prepareMemory string
+		prepareSwap   string
+		prepareAgent  string
+	)
 	imagePrepareCmd := &cobra.Command{
 		Use:   "prepare <runner>",
 		Short: "Pre-bake a runner image (e.g. ubuntu-22.04, ubuntu-24.04) with Docker, Node.js, git, make, and build-essential",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if memoryStr != "" {
-				mem, err := config.ParseMemoryMB(memoryStr)
-				if err != nil {
-					return err
+			res := config.DetectPrepareResources()
+			f := cmd.Flags()
+			if f.Changed("cpus") {
+				if prepareCPUs <= 0 {
+					return fmt.Errorf("invalid --cpus %d: must be positive", prepareCPUs)
 				}
-				cfg.MemoryMB = mem
+				res.CPUs = prepareCPUs
 			}
-			if cfg.DiskSize != "" {
-				norm, _, err := config.ParseSizeMB(cfg.DiskSize, false)
+			if f.Changed("memory") {
+				mem, err := config.ParseMemoryMB(prepareMemory)
 				if err != nil {
-					return fmt.Errorf("invalid --disk-size: %w", err)
+					return fmt.Errorf("invalid --memory: %w", err)
 				}
-				cfg.DiskSize = norm
+				res.MemoryMB = mem
 			}
-			if cfg.SwapSize != "" {
-				norm, _, err := config.ParseSizeMB(cfg.SwapSize, true)
+			if f.Changed("swap-size") {
+				norm, _, err := config.ParseSizeMB(prepareSwap, true)
 				if err != nil {
 					return fmt.Errorf("invalid --swap-size: %w", err)
 				}
-				cfg.SwapSize = norm
+				res.SwapSize = norm
 			}
-			agentPath, err := resolveGuestAgentPath(cfg.GuestAgentPath)
+			agentPath, err := resolveGuestAgentPath(prepareAgent)
 			if err != nil {
 				return err
 			}
@@ -368,8 +375,9 @@ func execute() error {
 			backend := qemu.NewBackend(cfg.ImageCacheDir, cfg.VMStateDir, logger)
 			_, err = backend.PrepareImage(cmd.Context(), qemu.PrepareOptions{
 				RunnerLabel:    args[0],
-				CPUs:           cfg.CPUs,
-				MemoryMB:       cfg.MemoryMB,
+				CPUs:           res.CPUs,
+				MemoryMB:       res.MemoryMB,
+				SwapSize:       res.SwapSize,
 				GuestAgentPath: agentPath,
 				Force:          prepareForce,
 				Output:         os.Stdout,
@@ -378,9 +386,10 @@ func execute() error {
 		},
 	}
 	imagePrepareCmd.Flags().BoolVar(&prepareForce, "force", false, "Rebuild the prepared image even if it already exists")
-	imagePrepareCmd.Flags().IntVar(&cfg.CPUs, "cpus", cfg.CPUs, "Number of vCPUs allocated during preparation")
-	imagePrepareCmd.Flags().StringVar(&memoryStr, "memory", "2G", "Memory allocated during preparation")
-	imagePrepareCmd.Flags().StringVar(&cfg.GuestAgentPath, "guest-agent", "", "Path to compiled actqemu-guest-agent binary")
+	imagePrepareCmd.Flags().IntVar(&prepareCPUs, "cpus", 0, "Number of vCPUs allocated during preparation (default: 50% of host CPUs, min 2, max 16)")
+	imagePrepareCmd.Flags().StringVar(&prepareMemory, "memory", "", "Memory allocated during preparation (default: 50% of available host RAM, min 2G, max 16G)")
+	imagePrepareCmd.Flags().StringVar(&prepareSwap, "swap-size", "", "Swap size allocated during preparation (default: 25% of available host RAM, min 2G, max 4G, or 0 to disable)")
+	imagePrepareCmd.Flags().StringVar(&prepareAgent, "guest-agent", "", "Path to compiled actqemu-guest-agent binary")
 
 	imageRemoveCmd := &cobra.Command{
 		Use:   "remove <runner>",

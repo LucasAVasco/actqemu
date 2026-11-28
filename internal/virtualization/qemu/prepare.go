@@ -21,6 +21,7 @@ type PrepareOptions struct {
 	RunnerLabel    string
 	CPUs           int
 	MemoryMB       int
+	SwapSize       string
 	GuestAgentPath string
 	Force          bool
 	Output         io.Writer
@@ -65,19 +66,16 @@ node --version
 npm --version
 corepack --version
 
-echo "==> Preparing runner directories and swap..."
+echo "==> Preparing runner directories..."
 sudo mkdir -p /home/runner/work /tmp/actqemu /opt/hostedtoolcache
 sudo chown -R runner:runner /home/runner/work /tmp/actqemu /opt/hostedtoolcache
-if [ ! -f /swapfile ]; then
-  sudo fallocate -l 2G /swapfile 2>/dev/null || sudo dd if=/dev/zero of=/swapfile bs=1M count=2048 status=none
-  sudo chmod 600 /swapfile
-  sudo mkswap /swapfile >/dev/null
-fi
-grep -q '^/swapfile ' /etc/fstab || echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab >/dev/null
 
 echo "==> Cleaning apt caches..."
 sudo apt-get clean
 sudo rm -rf /var/lib/apt/lists/*
+echo "==> Cleaning temporary prepare swapfile..."
+sudo swapoff /swapfile 2>/dev/null || true
+sudo rm -f /swapfile
 sudo sync
 echo "==> Provisioning complete."
 `
@@ -123,12 +121,18 @@ func (b *Backend) PrepareImage(ctx context.Context, opts PrepareOptions) (string
 		return "", err
 	}
 
+	swapSize := opts.SwapSize
+	if swapSize == "" {
+		swapSize = "2G"
+	}
+
 	seedISOPath := filepath.Join(vmDir, "seed.iso")
 	if err := cloudinit.CreateSeedISO(seedISOPath, cloudinit.SeedConfig{
 		InstanceID:     vmID,
 		Hostname:       "actqemu-prepare",
 		GuestAgentPath: opts.GuestAgentPath,
 		VsockPort:      guestclient.DefaultVsockPort,
+		SwapSize:       swapSize,
 	}); err != nil {
 		return "", err
 	}
@@ -171,7 +175,7 @@ func (b *Backend) PrepareImage(ctx context.Context, opts PrepareOptions) (string
 		EnableKVM:  b.caps.KVMAvailable,
 	}, vmDir, cidLease, b.logger)
 
-	fmt.Fprintf(out, "==> Booting temporary VM to prepare %s...\n", spec.Name)
+	fmt.Fprintf(out, "==> Booting temporary VM to prepare %s (cpus=%d, memory=%dM, swap=%s)...\n", spec.Name, cpus, mem, swapSize)
 	if err := vm.Start(ctx); err != nil {
 		return "", err
 	}

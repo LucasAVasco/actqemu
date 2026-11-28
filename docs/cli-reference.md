@@ -54,3 +54,15 @@ actqemu image list                     # List cached stock and prepared runner i
 actqemu image prepare ubuntu-22.04     # Pre-bake runner image with Docker, Node.js/corepack, git, make, build-essential
 actqemu image remove ubuntu-22.04      # Remove prepared image and revert to stock cloud image
 ```
+
+#### `actqemu image prepare <runner>` Flags
+
+Unlike the main `actqemu` command (which uses fixed, reproducible defaults), `image prepare` automatically sizes its temporary provisioning VM based on the host machine's available resources unless explicitly overridden:
+
+| Flag | Default | Description |
+| :--- | :--- | :--- |
+| `--force` | `false` | Rebuild the prepared image even if it already exists |
+| `--cpus <n>` | auto (`50%` of host CPUs, min `2`, max `16`) | Override vCPUs allocated during preparation |
+| `--memory <size>` | auto (`50%` of available host RAM, min `2G`, max `16G`) | Override memory allocated during preparation (e.g. `4G`, `4096M`) |
+| `--swap-size <size>` | auto (`25%` of available host RAM, min `2G`, max `4G`) | Override swap allocated during preparation (or `0` to disable) |
+| `--guest-agent <path>` | auto | Path to compiled `actqemu-guest-agent` binary |
