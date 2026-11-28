@@ -1,5 +1,36 @@
 # Configuration Reference
 
+## Configuration Files (`actqemu.yaml` & `actqemu-local.yaml`)
+
+`actqemu` automatically loads `actqemu.yaml` from the current working directory (or a custom path via `--config` / `-c`) followed by an optional sibling `actqemu-local.yaml`.
+
+**Precedence (lowest to highest):**
+1. Built-in defaults
+2. `actqemu.yaml` (committed project defaults)
+3. `actqemu-local.yaml` (developer-local overrides; typically gitignored)
+4. Explicitly passed CLI flags
+
+### Example `actqemu.yaml`
+
+```yaml
+cpus: 4
+memory: 4G
+disk-size: 30G
+swap-size: 2G
+max-parallel: 2
+abort-on-failure: false
+metrics-per-step: false
+no-metrics: false
+no-color: false
+retain-vms: false
+include-git: false
+verbose: false
+workflows: .github/workflows/ci.yml
+event: push
+vars:
+  DEPLOY_ENV: local
+```
+
 ## XDG Cache & State Directories
 
 `actqemu` follows the XDG Base Directory Specification:

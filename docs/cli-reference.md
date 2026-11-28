@@ -12,6 +12,7 @@ If `[event]` is omitted, `push` is used by default.
 
 | Flag | Short | Default | Description |
 | :--- | :--- | :--- | :--- |
+| `--config <path>` | `-c` | `./actqemu.yaml` | Path to `actqemu.yaml` config file (sibling `actqemu-local.yaml` overrides it) |
 | `--workflows <path>` | `-W` | `.github/workflows` | Workflow file or directory to execute |
 | `--job <id>` | `-j` | `""` | Run only the specified job ID and its transitive `needs` dependencies |
 | `--eventpath <file>` | `-e` | `""` | JSON file merged over default local event payload |
@@ -21,8 +22,14 @@ If `[event]` is omitted, `push` is used by default.
 | `--list` | | `false` | List discovered workflows, jobs, runners, and triggers |
 | `--cpus <n>` | | `2` | Number of vCPUs allocated per job VM |
 | `--memory <size>` | | `4G` | Memory allocated per job VM (e.g. `2G`, `4G`, `8192M`) |
+| `--disk-size <size>` | | `20G` | Disk size allocated per job VM (e.g. `20G`, `40G`) |
+| `--swap-size <size>` | | `2G` | Swap size allocated per job VM (e.g. `2G`, `4G`, or `0` to disable) |
 | `--max-parallel <n>` | | `2` | Maximum number of concurrent job VMs |
+| `--abort-on-failure` | | `false` | Abort all running jobs and skip queued jobs on the first failure |
+| `--metrics-per-step` | | `false` | Show VM resource usage metrics per step in addition to per job |
+| `--no-metrics` | | `false` | Disable VM resource usage collection and display in the summary |
 | `--retain-vms` | | `false` | Keep VMs running and preserve disks after execution for debugging |
+| `--no-color` | | `false` | Disable ANSI red/yellow background highlighting on error/warning job prefixes |
 | `--verbose` | `-v` | `false` | Enable debug logging and `::debug::` workflow commands |
 | `--guest-agent <path>` | | auto | Path to compiled `actqemu-guest-agent` binary |
 | `--include-git` | | `false` | Include `.git` directory during workspace transfer |

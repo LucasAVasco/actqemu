@@ -60,7 +60,23 @@ func execute() error {
 		return err
 	}
 	var (
+		configPath  string
 		memoryStr   string
+		diskStr     string
+		swapStr     string
+		cpusFlag    int
+		maxParFlag  int
+		abortFlag   bool
+		perStepFlag bool
+		noMetrFlag  bool
+		retainFlag  bool
+		noColorFlag bool
+		verboseFlag bool
+		incGitFlag  bool
+		wfFlag      string
+		jobFlag     string
+		eventFlag   string
+		agentFlag   string
 		secretFlags []string
 		secretFile  string
 		varFlags    []string
@@ -74,30 +90,77 @@ func execute() error {
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			// 1. Load actqemu.yaml and optional actqemu-local.yaml over defaults.
+			if err := config.LoadAndApplyFiles(cfg, cfg.WorkDir, configPath); err != nil {
+				return err
+			}
+
+			// 2. Apply explicitly provided CLI flags (highest precedence).
+			f := cmd.Flags()
 			if len(args) == 1 {
 				cfg.EventName = args[0]
 			}
-			if memoryStr != "" {
+			if f.Changed("workflows") {
+				cfg.WorkflowPath = wfFlag
+			}
+			if f.Changed("job") {
+				cfg.JobID = jobFlag
+			}
+			if f.Changed("eventpath") {
+				cfg.EventPath = eventFlag
+			}
+			if f.Changed("cpus") {
+				cfg.CPUs = cpusFlag
+			}
+			if f.Changed("memory") {
 				mem, err := config.ParseMemoryMB(memoryStr)
 				if err != nil {
 					return err
 				}
 				cfg.MemoryMB = mem
 			}
-			if cfg.DiskSize != "" {
-				norm, _, err := config.ParseSizeMB(cfg.DiskSize, false)
+			if f.Changed("disk-size") {
+				norm, _, err := config.ParseSizeMB(diskStr, false)
 				if err != nil {
 					return fmt.Errorf("invalid --disk-size: %w", err)
 				}
 				cfg.DiskSize = norm
 			}
-			if cfg.SwapSize != "" {
-				norm, _, err := config.ParseSizeMB(cfg.SwapSize, true)
+			if f.Changed("swap-size") {
+				norm, _, err := config.ParseSizeMB(swapStr, true)
 				if err != nil {
 					return fmt.Errorf("invalid --swap-size: %w", err)
 				}
 				cfg.SwapSize = norm
 			}
+			if f.Changed("max-parallel") {
+				cfg.MaxParallel = maxParFlag
+			}
+			if f.Changed("abort-on-failure") {
+				cfg.AbortOnFailure = abortFlag
+			}
+			if f.Changed("metrics-per-step") {
+				cfg.MetricsPerStep = perStepFlag
+			}
+			if f.Changed("no-metrics") {
+				cfg.NoMetrics = noMetrFlag
+			}
+			if f.Changed("retain-vms") {
+				cfg.RetainVMs = retainFlag
+			}
+			if f.Changed("no-color") {
+				cfg.NoColor = noColorFlag
+			}
+			if f.Changed("verbose") {
+				cfg.Verbose = verboseFlag
+			}
+			if f.Changed("guest-agent") {
+				cfg.GuestAgentPath = agentFlag
+			}
+			if f.Changed("include-git") {
+				cfg.IncludeGitDir = incGitFlag
+			}
+
 			if secretFile != "" {
 				fileSecrets, err := config.LoadKeyValueFile(secretFile)
 				if err != nil {
@@ -129,26 +192,27 @@ func execute() error {
 		},
 	}
 
-	rootCmd.Flags().StringVarP(&cfg.WorkflowPath, "workflows", "W", "", "Path to workflow file or directory (default .github/workflows)")
-	rootCmd.Flags().StringVarP(&cfg.JobID, "job", "j", "", "Run only the specified job ID (and its dependencies)")
-	rootCmd.Flags().StringVarP(&cfg.EventPath, "eventpath", "e", "", "Path to JSON event payload file")
+	rootCmd.Flags().StringVarP(&configPath, "config", "c", "", "Path to actqemu.yaml configuration file (default ./actqemu.yaml)")
+	rootCmd.Flags().StringVarP(&wfFlag, "workflows", "W", "", "Path to workflow file or directory (default .github/workflows)")
+	rootCmd.Flags().StringVarP(&jobFlag, "job", "j", "", "Run only the specified job ID (and its dependencies)")
+	rootCmd.Flags().StringVarP(&eventFlag, "eventpath", "e", "", "Path to JSON event payload file")
 	rootCmd.Flags().StringArrayVarP(&secretFlags, "secret", "s", nil, "Provide secret as KEY=VALUE (or KEY to read from env)")
 	rootCmd.Flags().StringVar(&secretFile, "secret-file", "", "Load secrets from a dotenv-style file")
 	rootCmd.Flags().StringArrayVar(&varFlags, "var", nil, "Provide workflow variable as KEY=VALUE")
 	rootCmd.Flags().BoolVar(&cfg.ListOnly, "list", false, "List discovered workflows and jobs without running")
-	rootCmd.Flags().IntVar(&cfg.CPUs, "cpus", cfg.CPUs, "Number of vCPUs allocated per VM")
+	rootCmd.Flags().IntVar(&cpusFlag, "cpus", cfg.CPUs, "Number of vCPUs allocated per VM")
 	rootCmd.Flags().StringVar(&memoryStr, "memory", "4G", "Memory allocated per VM (e.g. 2G, 4096M)")
-	rootCmd.Flags().StringVar(&cfg.DiskSize, "disk-size", cfg.DiskSize, "Disk size allocated per VM (e.g. 20G, 40G)")
-	rootCmd.Flags().StringVar(&cfg.SwapSize, "swap-size", cfg.SwapSize, "Swap size allocated per VM (e.g. 2G, 4G, or 0 to disable)")
-	rootCmd.Flags().IntVar(&cfg.MaxParallel, "max-parallel", cfg.MaxParallel, "Maximum number of concurrent job VMs")
-	rootCmd.Flags().BoolVar(&cfg.AbortOnFailure, "abort-on-failure", cfg.AbortOnFailure, "Abort all running jobs and skip queued jobs on the first failure")
-	rootCmd.Flags().BoolVar(&cfg.MetricsPerStep, "metrics-per-step", cfg.MetricsPerStep, "Show VM resource usage metrics per step in addition to per job")
-	rootCmd.Flags().BoolVar(&cfg.NoMetrics, "no-metrics", cfg.NoMetrics, "Disable VM resource usage collection and display in the summary")
-	rootCmd.Flags().BoolVar(&cfg.RetainVMs, "retain-vms", false, "Keep VMs running and preserve disks after execution for debugging")
-	rootCmd.Flags().BoolVar(&cfg.NoColor, "no-color", cfg.NoColor, "Disable ANSI color highlighting on job error/warning prefixes")
-	rootCmd.Flags().BoolVarP(&cfg.Verbose, "verbose", "v", false, "Enable verbose debug logging")
-	rootCmd.Flags().StringVar(&cfg.GuestAgentPath, "guest-agent", "", "Path to compiled actqemu-guest-agent binary")
-	rootCmd.Flags().BoolVar(&cfg.IncludeGitDir, "include-git", false, "Include .git directory when transferring workspace")
+	rootCmd.Flags().StringVar(&diskStr, "disk-size", cfg.DiskSize, "Disk size allocated per VM (e.g. 20G, 40G)")
+	rootCmd.Flags().StringVar(&swapStr, "swap-size", cfg.SwapSize, "Swap size allocated per VM (e.g. 2G, 4G, or 0 to disable)")
+	rootCmd.Flags().IntVar(&maxParFlag, "max-parallel", cfg.MaxParallel, "Maximum number of concurrent job VMs")
+	rootCmd.Flags().BoolVar(&abortFlag, "abort-on-failure", cfg.AbortOnFailure, "Abort all running jobs and skip queued jobs on the first failure")
+	rootCmd.Flags().BoolVar(&perStepFlag, "metrics-per-step", cfg.MetricsPerStep, "Show VM resource usage metrics per step in addition to per job")
+	rootCmd.Flags().BoolVar(&noMetrFlag, "no-metrics", cfg.NoMetrics, "Disable VM resource usage collection and display in the summary")
+	rootCmd.Flags().BoolVar(&retainFlag, "retain-vms", false, "Keep VMs running and preserve disks after execution for debugging")
+	rootCmd.Flags().BoolVar(&noColorFlag, "no-color", cfg.NoColor, "Disable ANSI color highlighting on job error/warning prefixes")
+	rootCmd.Flags().BoolVarP(&verboseFlag, "verbose", "v", false, "Enable verbose debug logging")
+	rootCmd.Flags().StringVar(&agentFlag, "guest-agent", "", "Path to compiled actqemu-guest-agent binary")
+	rootCmd.Flags().BoolVar(&incGitFlag, "include-git", false, "Include .git directory when transferring workspace")
 
 	vmCmd := &cobra.Command{
 		Use:   "vm",
