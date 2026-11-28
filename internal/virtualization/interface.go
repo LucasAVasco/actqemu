@@ -22,6 +22,7 @@ type VMConfig struct {
 	CPUs           int
 	MemoryMB       int
 	DiskSize       string
+	SwapSize       string
 	Retain         bool
 	GuestAgentPath string
 	VsockPort      uint32

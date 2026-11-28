@@ -73,11 +73,15 @@ func TestCreateSeedISO(t *testing.T) {
 		t.Fatalf("seed.iso is empty")
 	}
 
-	userData := cloudinit.BuildUserData(cloudinit.SeedConfig{InstanceID: "vm-1", VsockPort: 50051})
-	for _, needle := range []string{"/opt/hostedtoolcache", "OOMScoreAdjust=-500", "ManagedOOMPreference=omit", "/swapfile"} {
+	userData := cloudinit.BuildUserData(cloudinit.SeedConfig{InstanceID: "vm-1", VsockPort: 50051, SwapSize: "4G"})
+	for _, needle := range []string{"/opt/hostedtoolcache", "OOMScoreAdjust=-500", "ManagedOOMPreference=omit", "fallocate -l 4G /swapfile"} {
 		if !strings.Contains(userData, needle) {
 			t.Errorf("expected cloud-init user-data to contain %q", needle)
 		}
+	}
+	noSwap := cloudinit.BuildUserData(cloudinit.SeedConfig{InstanceID: "vm-2", VsockPort: 50051, SwapSize: "0"})
+	if strings.Contains(noSwap, "/swapfile") {
+		t.Errorf("expected swap disabled when SwapSize=0")
 	}
 }
 

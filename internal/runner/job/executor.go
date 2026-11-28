@@ -46,6 +46,8 @@ type Options struct {
 	Vars            map[string]string
 	CPUs            int
 	MemoryMB        int
+	DiskSize        string
+	SwapSize        string
 	RetainVM        bool
 	Verbose         bool
 	GuestAgentPath  string
@@ -182,6 +184,8 @@ func (e *Executor) Run(ctx context.Context, opts Options) (*Result, error) {
 		RunnerLabel:    runnerLabel,
 		CPUs:           opts.CPUs,
 		MemoryMB:       opts.MemoryMB,
+		DiskSize:       opts.DiskSize,
+		SwapSize:       opts.SwapSize,
 		Retain:         opts.RetainVM,
 		GuestAgentPath: opts.GuestAgentPath,
 		VsockPort:      guestclient.DefaultVsockPort,
@@ -244,6 +248,12 @@ func (e *Executor) Run(ctx context.Context, opts Options) (*Result, error) {
 		"kernel", sysInfo.GetKernelVersion(),
 		"agent_version", sysInfo.GetAgentVersion(),
 	)
+
+	if opts.SwapSize != "" {
+		if err := configureGuestSwap(ctx, gClient, opts.SwapSize); err != nil {
+			e.logger.Warn("failed configuring guest swap", "swap_size", opts.SwapSize, "error", err)
+		}
+	}
 
 	repoName := filepath.Base(opts.WorkDir)
 	guestWorkspace := "/home/runner/work/" + repoName
@@ -863,4 +873,36 @@ func resolveDefaultWorkDir(wf *model.Workflow, j *model.Job) string {
 		return wf.Defaults.Run.WorkingDirectory
 	}
 	return ""
+}
+
+func configureGuestSwap(ctx context.Context, client guestclient.Client, swapSize string) error {
+	var script string
+	if swapSize == "0" {
+		script = "sudo swapoff -a 2>/dev/null || true; sudo rm -f /swapfile"
+	} else {
+		script = fmt.Sprintf(`set -e
+TARGET_BYTES=$(numfmt --from=iec %q 2>/dev/null || echo 0)
+CUR_BYTES=$(stat -c %%s /swapfile 2>/dev/null || echo 0)
+if [ "$TARGET_BYTES" != "0" ] && [ "$CUR_BYTES" = "$TARGET_BYTES" ] && swapon --show | grep -q /swapfile; then
+  exit 0
+fi
+sudo swapoff -a 2>/dev/null || true
+sudo rm -f /swapfile
+sudo fallocate -l %q /swapfile
+sudo chmod 600 /swapfile
+sudo mkswap /swapfile >/dev/null
+sudo swapon /swapfile`, swapSize, swapSize)
+	}
+	res, err := client.Execute(ctx, guestclient.ExecOptions{
+		ExecutionID: "configure-swap",
+		Executable:  "bash",
+		Args:        []string{"-c", script},
+	})
+	if err != nil {
+		return err
+	}
+	if res.ExitCode != 0 {
+		return fmt.Errorf("swap configuration exited with code %d", res.ExitCode)
+	}
+	return nil
 }

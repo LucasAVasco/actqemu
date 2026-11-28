@@ -99,6 +99,7 @@ func (b *Backend) CreateVM(ctx context.Context, cfg virtualization.VMConfig) (vi
 		Hostname:       "actqemu-" + vmID[:min(8, len(vmID))],
 		GuestAgentPath: cfg.GuestAgentPath,
 		VsockPort:      vsockPort,
+		SwapSize:       cfg.SwapSize,
 	}); err != nil {
 		cleanupOnErr()
 		return nil, err

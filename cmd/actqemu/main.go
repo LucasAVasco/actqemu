@@ -82,6 +82,20 @@ func execute() error {
 				}
 				cfg.MemoryMB = mem
 			}
+			if cfg.DiskSize != "" {
+				norm, _, err := config.ParseSizeMB(cfg.DiskSize, false)
+				if err != nil {
+					return fmt.Errorf("invalid --disk-size: %w", err)
+				}
+				cfg.DiskSize = norm
+			}
+			if cfg.SwapSize != "" {
+				norm, _, err := config.ParseSizeMB(cfg.SwapSize, true)
+				if err != nil {
+					return fmt.Errorf("invalid --swap-size: %w", err)
+				}
+				cfg.SwapSize = norm
+			}
 			if secretFile != "" {
 				fileSecrets, err := config.LoadKeyValueFile(secretFile)
 				if err != nil {
@@ -122,6 +136,8 @@ func execute() error {
 	rootCmd.Flags().BoolVar(&cfg.ListOnly, "list", false, "List discovered workflows and jobs without running")
 	rootCmd.Flags().IntVar(&cfg.CPUs, "cpus", cfg.CPUs, "Number of vCPUs allocated per VM")
 	rootCmd.Flags().StringVar(&memoryStr, "memory", "4G", "Memory allocated per VM (e.g. 2G, 4096M)")
+	rootCmd.Flags().StringVar(&cfg.DiskSize, "disk-size", cfg.DiskSize, "Disk size allocated per VM (e.g. 20G, 40G)")
+	rootCmd.Flags().StringVar(&cfg.SwapSize, "swap-size", cfg.SwapSize, "Swap size allocated per VM (e.g. 2G, 4G, or 0 to disable)")
 	rootCmd.Flags().IntVar(&cfg.MaxParallel, "max-parallel", cfg.MaxParallel, "Maximum number of concurrent job VMs")
 	rootCmd.Flags().BoolVar(&cfg.RetainVMs, "retain-vms", false, "Keep VMs running and preserve disks after execution for debugging")
 	rootCmd.Flags().BoolVarP(&cfg.Verbose, "verbose", "v", false, "Enable verbose debug logging")
@@ -260,6 +276,20 @@ func execute() error {
 				}
 				cfg.MemoryMB = mem
 			}
+			if cfg.DiskSize != "" {
+				norm, _, err := config.ParseSizeMB(cfg.DiskSize, false)
+				if err != nil {
+					return fmt.Errorf("invalid --disk-size: %w", err)
+				}
+				cfg.DiskSize = norm
+			}
+			if cfg.SwapSize != "" {
+				norm, _, err := config.ParseSizeMB(cfg.SwapSize, true)
+				if err != nil {
+					return fmt.Errorf("invalid --swap-size: %w", err)
+				}
+				cfg.SwapSize = norm
+			}
 			agentPath, err := resolveGuestAgentPath(cfg.GuestAgentPath)
 			if err != nil {
 				return err
@@ -386,6 +416,8 @@ func runWorkflows(ctx context.Context, cfg *config.Config) error {
 				Vars:            cfg.Vars,
 				CPUs:            cfg.CPUs,
 				MemoryMB:        cfg.MemoryMB,
+				DiskSize:        cfg.DiskSize,
+				SwapSize:        cfg.SwapSize,
 				RetainVM:        cfg.RetainVMs,
 				Verbose:         cfg.Verbose,
 				GuestAgentPath:  cfg.GuestAgentPath,

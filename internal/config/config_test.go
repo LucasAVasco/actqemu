@@ -100,3 +100,21 @@ func TestLoadKeyValueFileAndEventPayload(t *testing.T) {
 		t.Error("expected error for invalid event JSON")
 	}
 }
+
+func TestParseSizeMB(t *testing.T) {
+	norm, mb, err := ParseSizeMB("30G", false)
+	if err != nil || norm != "30G" || mb != 30720 {
+		t.Fatalf("ParseSizeMB(30G) = (%q, %d, %v)", norm, mb, err)
+	}
+	norm, mb, err = ParseSizeMB("512MB", false)
+	if err != nil || norm != "512M" || mb != 512 {
+		t.Fatalf("ParseSizeMB(512MB) = (%q, %d, %v)", norm, mb, err)
+	}
+	norm, mb, err = ParseSizeMB("0", true)
+	if err != nil || norm != "0" || mb != 0 {
+		t.Fatalf("ParseSizeMB(0, true) = (%q, %d, %v)", norm, mb, err)
+	}
+	if _, _, err := ParseSizeMB("0", false); err == nil {
+		t.Error("expected error when allowZero=false for 0")
+	}
+}

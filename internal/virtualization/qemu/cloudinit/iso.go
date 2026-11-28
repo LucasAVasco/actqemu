@@ -15,6 +15,7 @@ type SeedConfig struct {
 	Hostname       string
 	GuestAgentPath string
 	VsockPort      uint32
+	SwapSize       string
 }
 
 // BuildMetaData generates the NoCloud meta-data YAML content.
@@ -32,6 +33,22 @@ func BuildUserData(cfg SeedConfig) string {
 	port := cfg.VsockPort
 	if port == 0 {
 		port = 50051
+	}
+	swapSize := strings.TrimSpace(cfg.SwapSize)
+	if swapSize == "" {
+		swapSize = "2G"
+	}
+
+	swapCmd := ""
+	if swapSize != "0" && !strings.EqualFold(swapSize, "none") {
+		swapCmd = fmt.Sprintf(`  - |
+    if ! swapon --show | grep -q .; then
+      fallocate -l %s /swapfile 2>/dev/null || dd if=/dev/zero of=/swapfile bs=1M count=2048 status=none
+      chmod 600 /swapfile
+      mkswap /swapfile >/dev/null
+      swapon /swapfile
+    fi
+`, swapSize)
 	}
 
 	return fmt.Sprintf(`#cloud-config
@@ -70,14 +87,7 @@ write_files:
 runcmd:
   - mkdir -p /home/runner/work /tmp/actqemu /opt/hostedtoolcache /mnt/cidata
   - chown -R runner:runner /home/runner/work /tmp/actqemu /opt/hostedtoolcache
-  - |
-    if ! swapon --show | grep -q .; then
-      fallocate -l 2G /swapfile 2>/dev/null || dd if=/dev/zero of=/swapfile bs=1M count=2048 status=none
-      chmod 600 /swapfile
-      mkswap /swapfile >/dev/null
-      swapon /swapfile
-    fi
-  - |
+%s  - |
     set -e
     DEV="$(blkid -t LABEL=CIDATA -o device || blkid -t LABEL=cidata -o device || true)"
     if [ -n "$DEV" ]; then
@@ -99,7 +109,7 @@ runcmd:
       echo "cidata device not found" >&2
       exit 1
     fi
-`, port)
+`, port, swapCmd)
 }
 
 // CreateSeedISO builds a NoCloud ISO9660 image containing meta-data, user-data,

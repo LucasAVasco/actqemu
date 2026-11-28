@@ -22,6 +22,8 @@ type Config struct {
 	Vars            map[string]string
 	CPUs            int
 	MemoryMB        int
+	DiskSize        string
+	SwapSize        string
 	MaxParallel     int
 	RetainVMs       bool
 	Verbose         bool
@@ -69,6 +71,8 @@ func Default() (*Config, error) {
 		Vars:            make(map[string]string),
 		CPUs:            2,
 		MemoryMB:        4096,
+		DiskSize:        "20G",
+		SwapSize:        "2G",
 		MaxParallel:     2,
 		BootTimeout:     3 * time.Minute,
 		ImageCacheDir:   filepath.Join(cacheBase, "actqemu", "images"),
@@ -109,6 +113,26 @@ func ParseMemoryMB(raw string) (int, error) {
 		return 0, fmt.Errorf("invalid memory size %q", raw)
 	}
 	return val * multiplier, nil
+}
+
+// ParseSizeMB parses storage sizes like "20G", "2048M", "512MB", or "0"/"none" (when allowZero is true)
+// and returns a normalized QEMU/fallocate-compatible string (e.g. "20G", "512M", "0") and megabytes.
+func ParseSizeMB(raw string, allowZero bool) (string, int, error) {
+	s := strings.TrimSpace(strings.ToUpper(raw))
+	if s == "" {
+		return "", 0, fmt.Errorf("size value must not be empty")
+	}
+	if allowZero && (s == "0" || s == "0M" || s == "0G" || s == "NONE" || s == "OFF") {
+		return "0", 0, nil
+	}
+	mb, err := ParseMemoryMB(s)
+	if err != nil {
+		return "", 0, fmt.Errorf("invalid size %q", raw)
+	}
+	if mb%1024 == 0 {
+		return fmt.Sprintf("%dG", mb/1024), mb, nil
+	}
+	return fmt.Sprintf("%dM", mb), mb, nil
 }
 
 // ParseKeyValuePairs parses CLI KEY=VALUE pairs (if VALUE is omitted, reads from host env).
