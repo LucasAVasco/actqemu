@@ -369,16 +369,17 @@ func execute() error {
 	}
 
 	var (
-		prepareForce  bool
-		prepareCPUs   int
-		prepareMemory string
-		prepareSwap   string
-		prepareAgent  string
+		prepareForce     bool
+		prepareCPUs      int
+		prepareMemory    string
+		prepareSwap      string
+		prepareAgent     string
+		prepareWorkflows string
 	)
 	imagePrepareCmd := &cobra.Command{
-		Use:   "prepare <runner>",
-		Short: "Pre-bake a runner image (e.g. ubuntu-22.04, ubuntu-24.04) with Docker, Node.js, git, make, and build-essential",
-		Args:  cobra.ExactArgs(1),
+		Use:   "prepare [runner...]",
+		Short: "Pre-bake one or more runner images (or all images used by the current repository's workflows if omitted)",
+		Args:  cobra.ArbitraryArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			res := config.DetectPrepareResources()
 			f := cmd.Flags()
@@ -408,19 +409,36 @@ func execute() error {
 			}
 			logger := logging.New(os.Stderr, cfg.Verbose)
 			backend := qemu.NewBackend(cfg.ImageCacheDir, cfg.VMStateDir, logger)
-			_, err = backend.PrepareImage(cmd.Context(), qemu.PrepareOptions{
-				RunnerLabel:    args[0],
-				CPUs:           res.CPUs,
-				MemoryMB:       res.MemoryMB,
-				SwapSize:       res.SwapSize,
-				GuestAgentPath: agentPath,
-				Force:          prepareForce,
-				Output:         os.Stdout,
-			})
-			return err
+
+			targets, err := resolvePrepareTargets(args, cfg.WorkDir, prepareWorkflows, backend.ImageManager(), os.Stderr)
+			if err != nil {
+				return err
+			}
+			if len(args) == 0 {
+				fmt.Fprintf(os.Stdout, "==> Discovered %d runner image(s) from workflows: %s\n", len(targets), strings.Join(targets, ", "))
+			}
+
+			for i, runnerLabel := range targets {
+				if len(targets) > 1 {
+					fmt.Fprintf(os.Stdout, "\n==> Preparing image %d/%d: %s\n", i+1, len(targets), runnerLabel)
+				}
+				if _, err := backend.PrepareImage(cmd.Context(), qemu.PrepareOptions{
+					RunnerLabel:    runnerLabel,
+					CPUs:           res.CPUs,
+					MemoryMB:       res.MemoryMB,
+					SwapSize:       res.SwapSize,
+					GuestAgentPath: agentPath,
+					Force:          prepareForce,
+					Output:         os.Stdout,
+				}); err != nil {
+					return err
+				}
+			}
+			return nil
 		},
 	}
 	imagePrepareCmd.Flags().BoolVar(&prepareForce, "force", false, "Rebuild the prepared image even if it already exists")
+	imagePrepareCmd.Flags().StringVarP(&prepareWorkflows, "workflows", "W", "", "Path to workflow file or directory when auto-discovering images (default .github/workflows)")
 	imagePrepareCmd.Flags().IntVar(&prepareCPUs, "cpus", 0, "Number of vCPUs allocated during preparation (default: 50% of host CPUs, min 2, max 16)")
 	imagePrepareCmd.Flags().StringVar(&prepareMemory, "memory", "", "Memory allocated during preparation (default: 50% of available host RAM, min 2G, max 16G)")
 	imagePrepareCmd.Flags().StringVar(&prepareSwap, "swap-size", "", "Swap size allocated during preparation (default: 25% of available host RAM, min 2G, max 4G, or 0 to disable)")

@@ -52,18 +52,20 @@ actqemu cache prune  # Delete all local cache entries
 
 ### Runner Image Management
 ```bash
-actqemu image list                     # List cached stock and prepared runner images
-actqemu image prepare ubuntu-22.04     # Pre-bake runner image with Docker, Node.js/corepack, git, make, build-essential
-actqemu image remove ubuntu-22.04      # Remove prepared image and revert to stock cloud image
+actqemu image list                               # List cached stock and prepared runner images
+actqemu image prepare                            # Auto-discover and pre-bake all runner images used in .github/workflows
+actqemu image prepare ubuntu-22.04 ubuntu-24.04  # Pre-bake one or more specific runner images
+actqemu image remove ubuntu-22.04                # Remove prepared image and revert to stock cloud image
 ```
 
-#### `actqemu image prepare <runner>` Flags
+#### `actqemu image prepare [runner...]` Flags
 
-Unlike the main `actqemu` command (which uses fixed, reproducible defaults), `image prepare` automatically sizes its temporary provisioning VM based on the host machine's available resources unless explicitly overridden:
+Unlike the main `actqemu` command (which uses fixed, reproducible defaults), `image prepare` automatically sizes its temporary provisioning VM based on the host machine's available resources unless explicitly overridden. When no `[runner...]` arguments are given, all supported runner images referenced in the repository's workflows are discovered and deduplicated automatically.
 
 | Flag | Default | Description |
 | :--- | :--- | :--- |
 | `--force` | `false` | Rebuild the prepared image even if it already exists |
+| `-W`, `--workflows <path>` | `.github/workflows` | Workflow file or directory to scan when no runner arguments are provided |
 | `--cpus <n>` | auto (`50%` of host CPUs, min `2`, max `16`) | Override vCPUs allocated during preparation |
 | `--memory <size>` | auto (`50%` of available host RAM, min `2G`, max `16G`) | Override memory allocated during preparation (e.g. `4G`, `4096M`) |
 | `--swap-size <size>` | auto (`25%` of available host RAM, min `2G`, max `4G`) | Override swap allocated during preparation (or `0` to disable) |
