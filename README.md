@@ -81,3 +81,9 @@ make build
 - [Docker Actions](docs/docker-actions.md)
 - [Security Considerations](docs/security.md)
 - [Troubleshooting](docs/troubleshooting.md)
+
+## License
+
+Licensed under the [MIT License](LICENSE).
+
+> **Disclaimer:** `actqemu` is an independent open-source project and is not affiliated with, endorsed by, or sponsored by GitHub, Inc. or Canonical Ltd. GitHub, GitHub Actions, Ubuntu, Docker, and QEMU are trademarks of their respective owners.
